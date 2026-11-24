@@ -31,6 +31,7 @@ export type MemberRow = {
 };
 
 export type MembershipFee = {
+  billing_period_bs?: string | null;
   id: number;
   member_id: number;
   billing_month: string;

@@ -491,6 +491,8 @@ const loadMembers = async () => {
           full_name: payload.full_name, address: payload.address, notes: payload.notes,
           membership_type: payload.membership_type, membership_status: payload.membership_status,
           start_date: payload.start_date, end_date: payload.end_date, last_visit_date: payload.last_visit_date,
+          ...(!editingId || payload.payment_due_date !== (editingMember?.payment_due_date ?? null)
+            ? { payment_due_date: payload.payment_due_date } : {}),
         });
         if (memberPhotoFile) {
           const photo = new FormData();

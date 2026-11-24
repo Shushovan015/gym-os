@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 require __DIR__ . '/../src/database.php';
 require __DIR__ . '/../src/MembershipBilling.php';
+require __DIR__ . '/../src/MembershipFeeSchedule.php';
 require __DIR__ . '/../src/Stock.php';
 require __DIR__ . '/../src/ProductBilling.php';
 require __DIR__ . '/../src/BillingAttempts.php';

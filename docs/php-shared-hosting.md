@@ -55,3 +55,15 @@ Keep the prior application release and the new site's verified encrypted backup 
 1. Obtain a trusted, reviewed MariaDB SQL file from the same application schema version. Check its provenance and checksum. Review the entire file before using phpMyAdmin. Use data-only `INSERT` statements with explicit column lists, in foreign-key order. Exclude schema changes, cross-database identifiers, account and session records, migration and seed rows, and any statements that bypass checks or replace existing rows. Keep the file private.
 2. Create a separate empty candidate database, with a database user that has access only to that database. Initialize it with `migrate.php install` and verify it. In phpMyAdmin select the candidate database, open **Import**, choose SQL, and upload the reviewed file. Keep foreign-key checks enabled. For an import failure, preserve the output, fix the reviewed file, and use a new empty candidate. A SQL error may leave preceding rows applied.
 3. Verify database relationships, expected row counts, payment and invoice totals, balances, invoice numbers and the next counter, stock history, and uploaded media references. Test application reads and writes against the candidate over staging HTTPS. Reconcile any earlier application data before switching databases. If the running site already has records, keep it pointed at its current database until the owner approves the reconciled replacement and verifies an encrypted backup. [phpMyAdmin import and export](https://docs.phpmyadmin.net/en/latest/import_export.html)
+
+## Recurring membership fees
+
+In Website Studio → Pricing, set an active plan with a unique title, a positive price in the configured currency, and cadence `/month`. Select that plan when adding a member. The first applicable BS period charges the full plan price, with the entered due date or the start date as the initial due date. Later periods repeat the due day in BS, clamped in shorter months. Fees only accrue through the Nepal-local current period and the membership end date. Plans with another cadence require separate billing.
+
+Schedule this command daily in DirectAdmin Cron using the host's PHP CLI path. The job catches up missed periods when it runs again. Keep its output in a private log and monitor failures.
+
+```cron
+15 1 * * * GYM_CONFIG_FILE=/home/ACCOUNT/gym-private/config.php /usr/local/bin/php /home/ACCOUNT/gym-private/backend/bin/membership-fees.php run >> /home/ACCOUNT/gym-private/membership-fees.log 2>&1
+```
+
+In Billing, open New Bill → Collect Membership Fee and select an existing member to preview missing periods before applying them. The preview uses the current reviewed plan price. If an earlier initial due date was never saved, correct it in Members before previewing. Existing unclassified ledger or invoice evidence blocks automatic historical enrollment for manual review.

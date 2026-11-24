@@ -110,19 +110,22 @@ test("loads the Apache PHP package in Chromium with non-local network requests b
     `The page did not render as expected at ${path}.`);
   };
 
-  for (const [path, heading, api] of [
-    ["/", "Training zones", "/api/public/home"],
-    ["/facilities", "Explore the floor", "/api/public/facilities"],
-    ["/trainers", "Personal Training", "/api/public/trainers"],
-    ["/pricing", "Membership", "/api/public/pricing"],
-    ["/shop", "Product Catalog", "/api/public/shop"],
-    ["/contact", "Contact", "/api/public/contact"],
-  ]) {
-    await visit(path, heading);
-    await eventually(() => apiResponses.get(api) === 200, `No successful PHP response from ${api}.`);
+  const verifyMembershipFees = process.env.GYM_SMOKE_MEMBERSHIP_BS === "1";
+  if (!verifyMembershipFees) {
+    for (const [path, heading, api] of [
+      ["/", "Training zones", "/api/public/home"],
+      ["/facilities", "Explore the floor", "/api/public/facilities"],
+      ["/trainers", "Personal Training", "/api/public/trainers"],
+      ["/pricing", "Membership", "/api/public/pricing"],
+      ["/shop", "Product Catalog", "/api/public/shop"],
+      ["/contact", "Contact", "/api/public/contact"],
+    ]) {
+      await visit(path, heading);
+      await eventually(() => apiResponses.get(api) === 200, `No successful PHP response from ${api}.`);
+    }
+    await visit("/about", "A simple process, repeated well.");
+    assert.equal(apiResponses.get("/api/public/footer"), 200);
   }
-  await visit("/about", "A simple process, repeated well.");
-  assert.equal(apiResponses.get("/api/public/footer"), 200);
   await send("Page.navigate", { url: origin + "/admin/settings" });
   await eventually(() => evaluate('location.pathname === "/admin/login" && !!document.querySelector("input[type=email]")'),
     "Anonymous Settings access did not reach sign-in.");
@@ -137,6 +140,64 @@ test("loads the Apache PHP package in Chromium with non-local network requests b
   })()`);
   await eventually(() => evaluate('location.pathname === "/admin/members" && document.body?.innerText.includes("Member management")'),
     "The fixture administrator could not sign in to the PHP package.");
+  if (verifyMembershipFees) {
+    const fixture = await evaluate(`(async () => {
+      const session = await fetch("/api/auth/session").then(r => r.json());
+      const post = async (path, body) => {
+        const response = await fetch(path, { method: "POST", headers: {
+          "Content-Type": "application/json", "X-CSRF-Token": session.csrfToken
+        }, body: JSON.stringify(body) });
+        if (!response.ok) throw new Error(path + " returned " + response.status);
+        return response.json();
+      };
+      const existing = await fetch("/api/members?search=Bhadra%20Billing%20Demo").then(r => r.json());
+      let member = existing.members.find(m => m.member_id === "BS-2083-DEMO");
+      if (!member) {
+        await post("/api/studio/pricing/save", { action: "item", item: { kind: "plan", title: "Monthly BS test",
+          price: "NPR 2,500", cadence: "/month", subtitle: "", is_highlighted: false,
+          features: [], sort_order: 0, is_active: true } });
+        ({ member } = await post("/api/members/save", { member_id: "BS-2083-DEMO", full_name: "Bhadra Billing Demo",
+          phone: "9800008312", membership_type: "Monthly BS test", membership_status: "active",
+          start_date: "2026-08-26", end_date: "2026-12-15", payment_due_date: "2026-08-28" }));
+      }
+      const ledger = await fetch("/api/members/fees?id=" + member.id).then(r => r.json());
+      return { periods: ledger.outstanding_fees.map(f => f.billing_period_bs), total: ledger.summary.total_due };
+    })()`);
+    assert.deepEqual(fixture, { periods: ["2083-05", "2083-06", "2083-07", "2083-08"], total: 1000000 });
+    await visit("/admin/billing", "Billing");
+    await eventually(() => evaluate(`(() => {
+      const button = [...document.querySelectorAll("button")].find(b => b.textContent.trim() === "View fee ledger");
+      if (!button) return false;
+      button.click();
+      return true;
+    })()`), "Outstanding ledger action missing");
+    await eventually(() => evaluate('document.body.innerText.includes("Outstanding membership fees") && document.body.innerText.includes("Original")'),
+      "Outstanding ledger did not show fee amounts");
+    await eventually(() => evaluate(`(() => {
+      const button = [...document.querySelectorAll("button")].find(b => b.textContent.trim() === "New Bill" && !b.disabled);
+      if (!button) return false;
+      button.click();
+      return true;
+    })()`), "New Bill action missing");
+    await eventually(() => evaluate(`(() => {
+      const input = document.querySelector('input[placeholder="Start typing a name"]');
+      if (!input) return false;
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value").set.call(input,"Bhadra Billing Demo");
+      input.dispatchEvent(new Event("input",{bubbles:true}));
+      return true;
+    })()`), "Member finder missing");
+    await eventually(() => evaluate(`(() => {
+      const result = [...document.querySelectorAll("button")].find(b => b.textContent.includes("BS-2083-DEMO"));
+      if (!result) return false;
+      result.click();
+      return true;
+    })()`), "Demo member missing");
+    await eventually(() => evaluate(`["Bhadra","Ashoj","Kartik","Mangsir"].every(month =>
+      document.body.innerText.includes(month + " 2083 Membership Fee"))`), "Outstanding BS fee rows missing in Billing");
+    assert.deepEqual(runtimeErrors, []);
+    assert.ok(!outboundRequests.some((value) => /supabase/i.test(new URL(value).hostname)));
+    return;
+  }
   for (const [path, heading] of [
     ["/admin", "Quick actions"],
     ["/admin/attendance", "Attendance"],

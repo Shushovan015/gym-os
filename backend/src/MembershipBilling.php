@@ -323,8 +323,10 @@ final class MembershipBilling
             $remaining -= $applied;
             $lineTax = $remaining === 0 ? $tax : 0;
             $month = new DateTimeImmutable($fee['billing_month']);
-            $line->execute([$invoice, $month->format('F Y') . ' Membership Fee', $applied, $lineTax, self::add($applied, $lineTax),
-                $month->format('Y-m-01'), $month->format('Y-m-t'), count($result)]);
+            $period = $fee['billing_period_bs'] ?? null;
+            $label = $period ? MembershipFeeSchedule::label($period) : $month->format('F Y');
+            $line->execute([$invoice, $label . ' Membership Fee', $applied, $lineTax, self::add($applied, $lineTax),
+                $period ? $fee['billing_month'] : $month->format('Y-m-01'), $fee['billing_period_end'] ?? $month->format('Y-m-t'), count($result)]);
             $allocation->execute([$payment, $fee['id'], (int) $this->db->lastInsertId(), $applied, $fee['invoice_id']]);
             $paid = $fee['paid_amount_minor'] + $applied;
             $complete = (int) ($paid === $fee['amount_minor']);
@@ -342,13 +344,22 @@ final class MembershipBilling
     {
         $query = $this->db->prepare("SELECT
             MIN(CASE WHEN status <> 'paid' AND amount_minor > paid_amount_minor THEN due_date END) AS outstanding,
-            MAX(CASE WHEN status = 'paid' THEN due_date END) AS last_paid
+            MAX(CASE WHEN status = 'paid' THEN due_date END) AS last_paid,
+            MAX(CASE WHEN status = 'paid' THEN billing_period_bs END) AS last_bs
             FROM membership_fees WHERE member_id = ?");
         $query->execute([$member]);
         $dates = $query->fetch(PDO::FETCH_ASSOC);
         $next = $dates['outstanding'];
         $status = $next === null ? 'paid' : ($next < $today ? 'overdue' : 'unpaid');
-        if ($next === null && $dates['last_paid'] !== null) {
+        if ($next === null && $dates['last_bs'] !== null) {
+            $schedule = $this->db->prepare('SELECT fee_schedule_start, fee_schedule_due, end_date FROM members WHERE id = ?');
+            $schedule->execute([$member]);
+            $terms = $schedule->fetch(PDO::FETCH_ASSOC);
+            if ($terms && $terms['fee_schedule_start'] && $terms['fee_schedule_due']) {
+                $next = (new MembershipFeeSchedule($this->db))->nextDue(
+                    $terms['fee_schedule_start'], $terms['fee_schedule_due'], $dates['last_bs'], $terms['end_date']);
+            }
+        } elseif ($next === null && $dates['last_paid'] !== null) {
             $last = new DateTimeImmutable($dates['last_paid']);
             $month = $last->modify('first day of next month');
             $next = $month->format('Y-m-') . sprintf('%02d', min((int) $last->format('d'), (int) $month->format('t')));

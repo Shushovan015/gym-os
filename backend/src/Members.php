@@ -5,7 +5,7 @@ final class Members
 {
     private const PROFILE_FIELDS = [
         'member_id', 'full_name', 'phone', 'email', 'address', 'notes', 'membership_type',
-        'membership_status', 'start_date', 'end_date', 'last_visit_date',
+        'membership_status', 'start_date', 'end_date', 'last_visit_date', 'payment_due_date',
     ];
 
     public function __construct(private PDO $db)
@@ -224,7 +224,7 @@ final class Members
     private function saveLocked(?int $id, array $profile, ?array $current, string $actor, bool $activateNew = true): array
     {
         foreach ($profile as $field => &$value) {
-            $nullable = in_array($field, ['email', 'notes', 'address', 'start_date', 'end_date', 'last_visit_date'], true);
+            $nullable = in_array($field, ['email', 'notes', 'address', 'start_date', 'end_date', 'last_visit_date', 'payment_due_date'], true);
             if ($value === null && $nullable) {
                 continue;
             }
@@ -255,6 +255,18 @@ final class Members
             (isset($merged['start_date'], $merged['end_date']) && $merged['start_date'] > $merged['end_date'])) {
             return [422, ['error' => 'Invalid membership status or dates.']];
         }
+        if (array_key_exists('payment_due_date', $profile) && isset($merged['start_date'], $profile['payment_due_date']) &&
+            $profile['payment_due_date'] < $merged['start_date']) {
+            return [422, ['error' => 'The first payment due date must be on or after the membership start date.']];
+        }
+        if ($id !== null && array_key_exists('payment_due_date', $profile)) {
+            $evidence = $this->db->prepare('SELECT EXISTS(SELECT 1 FROM membership_fees WHERE member_id = ?)
+                OR EXISTS(SELECT 1 FROM invoices WHERE member_ref = ?)');
+            $evidence->execute([$id, $id]);
+            if ($current['fee_schedule_start'] !== null || $current['payment_status'] !== 'unpaid' || (int) $evidence->fetchColumn()) {
+                return [409, ['error' => 'The due date is managed by Billing for this member.']];
+            }
+        }
         if ($this->identityExists($profile, $current, $id ?? 0)) {
             return [409, ['error' => 'Member ID, phone or email is already in use.']];
         }
@@ -265,6 +277,11 @@ final class Members
             $placeholders = implode(', ', array_fill(0, count($profile), '?'));
             $this->db->prepare("INSERT INTO members ($fields) VALUES ($placeholders)")->execute(array_values($profile));
             $id = (int) $this->db->lastInsertId();
+            if ($activateNew && isset($profile['start_date'])) {
+                $member = $this->find($id, false);
+                $schedule = new MembershipFeeSchedule($this->db);
+                $schedule->apply($member, $schedule->preview($member, true), true);
+            }
         } else {
             if (array_key_exists('last_visit_date', $profile)) {
                 $query = $this->db->prepare("SELECT MAX(attendance_date) FROM attendance_records

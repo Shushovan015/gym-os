@@ -222,6 +222,28 @@ export default function AdminBilling() {
 
   // Membership fee collection state
   const [memberFees, setMemberFees] = useState<MembershipFee[]>([]);
+  const [paidMemberFees, setPaidMemberFees] = useState<MembershipFee[]>([]);
+  const [feeRefresh, setFeeRefresh] = useState(0);
+  const [feePreview, setFeePreview] = useState<{ blocking: string | null; token: string; fees: [string, string, string, number, string, string, string][] } | null>(null);
+  const [feePreviewBusy, setFeePreviewBusy] = useState(false);
+  const [outstandingPage, setOutstandingPage] = useState(0);
+  const [outstandingLedger, setOutstandingLedger] = useState<{
+    fees: (MembershipFee & { member_id: string; full_name: string })[];
+    hasNext: boolean;
+  } | null>(null);
+  const [outstandingError, setOutstandingError] = useState("");
+
+  useEffect(() => {
+    if (!outstandingPage) return;
+    let active = true;
+    setOutstandingError("");
+    setOutstandingLedger(null);
+    void phpGet<NonNullable<typeof outstandingLedger>>(`/membership/outstanding?page=${outstandingPage}`).then(
+      (data) => { if (active) setOutstandingLedger(data); },
+      (error: Error) => { if (active) setOutstandingError(error.message); }
+    );
+    return () => { active = false; };
+  }, [outstandingPage, feeRefresh, message]);
   const [zeroAmountFeeCount, setZeroAmountFeeCount] = useState(0);
   const [selectedFeeIds, setSelectedFeeIds] = useState<number[]>([]);
   const [requestedFeeId, setRequestedFeeId] = useState<number>();
@@ -230,6 +252,8 @@ export default function AdminBilling() {
 
   // Load member's unpaid membership fees when member is selected
   useEffect(() => {
+    setFeePreview(null);
+    setPaidMemberFees([]);
     setZeroAmountFeeCount(0);
     if (!createOpen || !memberId || lineType !== "membership_fee_collection") {
       setMemberFeesLoading(false);
@@ -246,7 +270,7 @@ export default function AdminBilling() {
     // directly: the table has RLS enabled, so a direct select can return zero
     // rows even when the member has outstanding fees.
     const feeRequest = usePhpApi
-      ? phpGet<{ outstanding_fees: MembershipFee[] | null }>(`/members/fees?id=${memberId}`)
+      ? phpGet<{ outstanding_fees: MembershipFee[] | null; paid_fees?: MembershipFee[] | null }>(`/members/fees?id=${memberId}`)
         .then((data) => ({ data, error: null }), (error: Error) => ({ data: null, error }))
       : supabase.rpc("get_member_membership_fee_status", { p_member_id: Number(memberId) });
     void feeRequest
@@ -259,6 +283,7 @@ export default function AdminBilling() {
           return;
         }
         const outstandingFees = (data?.outstanding_fees ?? []) as MembershipFee[];
+        setPaidMemberFees((data?.paid_fees ?? []) as MembershipFee[]);
         setZeroAmountFeeCount(outstandingFees.filter(isZeroAmountFee).length);
         const fees = outstandingFees.filter(isPayableFee).map((fee) => ({
           ...fee,
@@ -274,7 +299,23 @@ export default function AdminBilling() {
         }
       });
     return () => { alive = false; };
-  }, [createOpen, memberId, lineType, requestedFeeId, settings.currency_code]);
+  }, [createOpen, memberId, lineType, requestedFeeId, settings.currency_code, feeRefresh]);
+
+  const reviewFeeSchedule = async (mode: "preview" | "apply") => {
+    setFeePreviewBusy(true);
+    setFeeCollectionError("");
+    try {
+      const result = await phpPost<NonNullable<typeof feePreview>>("/members/fee-schedule", {
+        memberId: Number(memberId), mode, ...(mode === "apply" ? { token: feePreview?.token } : {}),
+      });
+      if (mode === "apply" && !result.blocking) setFeeRefresh((value) => value + 1);
+      else setFeePreview(result);
+    } catch (error) {
+      setFeeCollectionError(error instanceof Error ? error.message : "Could not review the fee schedule.");
+    } finally {
+      setFeePreviewBusy(false);
+    }
+  };
 
   const billEmail = useBillEmail([...invoices, ...(detail ? [detail] : [])], settings.bill_sender_email, setMessage);
   const beginRequest = useLatestRequest(JSON.stringify([search, dateFrom, dateTo, page, paymentFilter, statusFilter]));
@@ -1058,6 +1099,31 @@ export default function AdminBilling() {
           icon={Banknote}
         />
       </div>
+      {usePhpApi && <AdminCard>
+        <div className="flex items-center justify-between gap-4">
+          <h2 className="font-semibold text-white">Outstanding membership fees</h2>
+          <AdminButton type="button" variant="secondary" onClick={() => setOutstandingPage(outstandingPage ? 0 : 1)}>
+            {outstandingPage ? "Hide fee ledger" : "View fee ledger"}
+          </AdminButton>
+        </div>
+        {outstandingPage > 0 && (
+          outstandingError ? <AdminNotice tone="danger">{outstandingError}</AdminNotice> :
+          !outstandingLedger ? <AdminLoading label="Loading outstanding fees..." /> :
+          <div className="mt-3 space-y-3">
+            {outstandingLedger.fees.length === 0 && <p className="text-sm text-slate-400">There are no recorded outstanding fees on this page.</p>}
+            {outstandingLedger.fees.map((fee) => (
+              <div key={fee.id} className="rounded border border-slate-800 p-2 text-sm text-slate-300">
+                <b className="text-white">{fee.full_name} ({fee.member_id})</b> · {formatBillingPeriodFromDueDate(fee.billing_period_bs ? fee.billing_month : fee.due_date)}
+                <div>Due {formatDisplayDate(fee.due_date)} · Original {formatMembershipFeeAmount(fee.amount_minor, fee.currency_code)} · Paid {formatMembershipFeeAmount(fee.paid_amount_minor, fee.currency_code)} · Outstanding {formatMembershipFeeAmount(fee.amount_minor - fee.paid_amount_minor, fee.currency_code)} · {fee.status === "partial" ? "Partially Paid" : fee.status === "overdue" ? "Overdue" : "Unpaid"}</div>
+              </div>
+            ))}
+            <div className="flex gap-2">
+              <AdminButton type="button" variant="secondary" disabled={outstandingPage === 1} onClick={() => setOutstandingPage(outstandingPage - 1)}>Previous</AdminButton>
+              <AdminButton type="button" variant="secondary" disabled={!outstandingLedger.hasNext} onClick={() => setOutstandingPage(outstandingPage + 1)}>Next</AdminButton>
+            </div>
+          </div>
+        )}
+      </AdminCard>}
       <AdminCard padded={false}>
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 px-4 py-3 sm:px-5">
           <div className="flex items-center gap-2">
@@ -1454,12 +1520,12 @@ export default function AdminBilling() {
                   ) : !memberId ? (
                     <AdminEmptyState title="Select a gym member" description="Choose a member to review their outstanding fee periods." />
                   ) : memberFees.length === 0 ? (
-                    <AdminEmptyState title="No payable membership fees" description={zeroAmountFeeCount > 0 ? "A positive fee amount is required before Billing can collect a payment." : "This member has no outstanding membership fees."} />
+                    <AdminEmptyState title="No payable membership fees" description={zeroAmountFeeCount > 0 ? "A positive fee amount is required before Billing can collect a payment." : usePhpApi ? "No payable fee records are available. Review the member’s fee schedule if periods are missing." : "This member has no outstanding membership fees."} />
                   ) : (
                     <>
                       <div className="grid gap-3 md:grid-cols-3">
                         <AdminField label="Member">
-                          <AdminInput value={customerName} disabled />
+                          <AdminInput value={memberSearch || customerName} disabled />
                         </AdminField>
                         <AdminField label="Current Due Date">
                           <AdminInput value={memberFees[0]?.due_date ? formatDisplayDate(memberFees[0].due_date) : "-"} disabled />
@@ -1503,12 +1569,13 @@ export default function AdminBilling() {
                                 />
                                 <div className="flex-1 min-w-0">
                                   <div className="flex items-center gap-2 text-sm">
-                                    <b className="text-white truncate">{formatBillingPeriodFromDueDate(fee.due_date)}</b>
+                                    <b className="text-white truncate">{formatBillingPeriodFromDueDate(fee.billing_period_bs ? fee.billing_month : fee.due_date)}</b>
                                     {isOverdue && <AdminBadge tone="danger" className="text-xs">Overdue</AdminBadge>}
-                                    {fee.status === "partial" && <AdminBadge tone="warning" className="text-xs">Partial</AdminBadge>}
+                                    {fee.status === "partial" && <AdminBadge tone="warning" className="text-xs">Partially Paid</AdminBadge>}
+                                    {fee.status === "unpaid" && <AdminBadge tone="warning" className="text-xs">Unpaid</AdminBadge>}
                                   </div>
                                   <div className="text-xs text-slate-400">
-                                    Due: {formatDisplayDate(fee.due_date)} | Outstanding: <b>{formatMembershipFeeAmount(outstanding, fee.currency_code)}</b>
+                                    Due: {formatDisplayDate(fee.due_date)} · Original: {formatMembershipFeeAmount(fee.amount_minor, fee.currency_code)} · Paid: {formatMembershipFeeAmount(fee.paid_amount_minor, fee.currency_code)} · Outstanding: <b>{formatMembershipFeeAmount(outstanding, fee.currency_code)}</b>
                                   </div>
                                 </div>
                               </label>
@@ -1524,7 +1591,7 @@ export default function AdminBilling() {
                                 Selected: {selectedFeeIds.length} month{selectedFeeIds.length > 1 ? "s" : ""}
                               </div>
                               <div className="text-xs text-slate-400">
-                                {memberFees.filter((f) => selectedFeeIds.includes(f.id)).map((f) => formatBillingPeriodFromDueDate(f.due_date)).join(", ")}
+                                  {memberFees.filter((f) => selectedFeeIds.includes(f.id)).map((f) => formatBillingPeriodFromDueDate(f.billing_period_bs ? f.billing_month : f.due_date)).join(", ")}
                               </div>
                             </div>
                             <b className="text-lg text-amber-300">
@@ -1537,6 +1604,34 @@ export default function AdminBilling() {
                         </div>
                       )}
                     </>
+                  )}
+                  {usePhpApi && memberId && !memberFeesLoading && (
+                    <div className="space-y-2">
+                      {paidMemberFees.map((fee) => (
+                        <div key={fee.id} className="rounded border border-slate-800 p-2 text-xs text-slate-300">
+                          {formatBillingPeriodFromDueDate(fee.billing_period_bs ? fee.billing_month : fee.due_date)} · Paid · Due {formatDisplayDate(fee.due_date)} · Original {formatMembershipFeeAmount(fee.amount_minor, fee.currency_code)} · Paid {formatMembershipFeeAmount(fee.paid_amount_minor, fee.currency_code)} · Outstanding {formatMembershipFeeAmount(0, fee.currency_code)}
+                        </div>
+                      ))}
+                      <AdminButton type="button" variant="secondary" disabled={feePreviewBusy} onClick={() => void reviewFeeSchedule("preview")}>
+                        Preview missing fee periods
+                      </AdminButton>
+                      {feePreview?.blocking ? <AdminNotice tone="warning">{feePreview.blocking}</AdminNotice> : feePreview && (
+                        <div className="space-y-2">
+                          {feePreview.fees.length === 0 ? <p className="text-sm text-slate-400">No missing periods to add.</p> : (
+                            <>
+                              <ul className="text-sm text-slate-300">
+                                {feePreview.fees.map(([start, period, , amount, currency, due]) => (
+                                  <li key={period}>{formatBillingPeriodFromDueDate(start)} · {formatMembershipFeeAmount(amount, currency)} · Due {formatDisplayDate(due)}</li>
+                                ))}
+                              </ul>
+                              <AdminButton type="button" disabled={feePreviewBusy} onClick={() => void reviewFeeSchedule("apply")}>
+                                Apply reviewed fees
+                              </AdminButton>
+                            </>
+                          )}
+                        </div>
+                      )}
+                    </div>
                   )}
                 </div>
               ) : lineType === "membership" || lineType === "personal_training" ? (

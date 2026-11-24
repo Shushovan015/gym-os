@@ -8,6 +8,7 @@ require __DIR__ . '/../src/Members.php';
 require __DIR__ . '/../src/MemberPhotos.php';
 require __DIR__ . '/../src/HistoricalDocuments.php';
 require __DIR__ . '/../src/MembershipFees.php';
+require __DIR__ . '/../src/MembershipFeeSchedule.php';
 require __DIR__ . '/../src/MembershipBilling.php';
 require __DIR__ . '/../src/Stock.php';
 require __DIR__ . '/../src/Catalog.php';
@@ -76,7 +77,9 @@ $routes = [
     '/api/admin/holidays/change' => 'POST',
     '/api/members/plans' => 'GET',
     '/api/members/fees' => 'GET',
+    '/api/members/fee-schedule' => 'POST',
     '/api/membership/payments' => 'POST',
+    '/api/membership/outstanding' => 'GET',
     '/api/membership/payment-history' => 'GET',
     '/api/invoices/receipt' => 'GET',
     '/api/invoices' => 'GET',
@@ -231,6 +234,10 @@ try {
     }
     if ($path === '/api/members/fees') {
         [$status, $result] = (new MembershipFees($db))->status($_GET['id'] ?? null);
+        respond($status, $result);
+    }
+    if ($path === '/api/membership/outstanding') {
+        [$status, $result] = (new MembershipFees($db))->outstanding($_GET['page'] ?? 1);
         respond($status, $result);
     }
     if ($path === '/api/inventory/stock-history') {
@@ -417,6 +424,19 @@ try {
         if ($path === '/api/inventory/catalog/activation') {
             [$status, $result] = (new Catalog($db))->activateProducts($input, $user['id']);
             respond($status, $result);
+        }
+        if ($path === '/api/members/fee-schedule') {
+            $memberId = filter_var($input['memberId'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+            $mode = $input['mode'] ?? null;
+            if (!$memberId || !in_array($mode, ['preview', 'apply'], true)
+                || ($mode === 'apply' && !is_string($input['token'] ?? null))) {
+                respond(422, ['error' => 'Invalid fee schedule request.']);
+            }
+            try {
+                respond(200, (new MembershipFeeSchedule($db))->member($memberId, $mode, $input['token'] ?? null));
+            } catch (DomainException $error) {
+                respond(409, ['error' => $error->getMessage()]);
+            }
         }
         if ($path === '/api/members/save' || $path === '/api/members/change') {
             $members = new Members($db);
