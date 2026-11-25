@@ -22,11 +22,16 @@ function database(?string $configPath = null): PDO
         throw new RuntimeException('Target database configuration is missing.');
     }
     $db = new PDO($dsn, $user, $password, [
+        PDO::ATTR_TIMEOUT => 5,
         PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
         PDO::ATTR_EMULATE_PREPARES => false,
         PDO::MYSQL_ATTR_MULTI_STATEMENTS => false,
     ]);
-    $db->exec("SET time_zone = '+00:00'");
+    $session = "SET time_zone = '+00:00'";
+    if (PHP_SAPI !== 'cli' && stripos((string) $db->getAttribute(PDO::ATTR_SERVER_VERSION), 'mariadb') !== false) {
+        $session .= ', max_statement_time = 15';
+    }
+    $db->exec($session);
     return $db;
 }
 

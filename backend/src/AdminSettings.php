@@ -12,7 +12,10 @@ final class AdminSettings
 
     public function read(): array
     {
-        $row = $this->db->query('SELECT * FROM admin_settings WHERE id = 1')->fetch(PDO::FETCH_ASSOC);
+        $row = $this->db->query('SELECT gym_name, logo_url, phone, email, address, operating_hours, weekly_closing_day,
+            expiry_warning_days, absent_after_days, default_membership_type, date_display_preference, attendance_holiday_lock,
+            invoice_prefix, invoice_start_number, currency_code, currency_minor_unit, tax_enabled, tax_label,
+            tax_rate_basis_points, pan_vat_number, receipt_footer, allow_negative_stock FROM admin_settings WHERE id = 1')->fetch(PDO::FETCH_ASSOC);
         if ($row === false) throw new RuntimeException('Gym settings were not found.');
         foreach (self::FLAGS as $field) $row[$field] = (bool) $row[$field];
         return ['settings' => $row, 'smtpConfigured' => (new InvoiceMailTransport())->config() !== null,
@@ -82,6 +85,7 @@ final class AdminSettings
             if (!is_int($value) || $value < $min || $value > $max) return null;
             $result[$field] = $value;
         }
+        if (array_diff(array_keys($input), array_keys($result), array_keys($ranges), self::FLAGS)) return null;
         foreach (self::FLAGS as $field) {
             $value = $input[$field] ?? null;
             if (!is_bool($value)) return null;

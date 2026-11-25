@@ -4,7 +4,7 @@ declare(strict_types=1);
 final class BillingAttempts
 {
     private const FIELDS = [
-        '/membership/payments' => ['memberId','feeIds','paymentMethod','amountMinor','paymentDate','expectedTotalMinor','notes'],
+        '/membership/payments' => ['memberId','feeIds','paymentMethod','amountMinor','paymentDate','expectedTotalMinor','notes','reference'],
         '/invoices/payments' => ['invoiceId','amountMinor','paymentMethod'],
         '/invoices/products/issue' => ['memberId','customerName','customerPhone','customerEmail','notes','paymentMinor','paymentMethod','dueDate','expectedTotalMinor','lines'],
         '/invoices/services/issue' => ['memberId','customerName','customerPhone','customerEmail','notes','paymentMinor','paymentMethod','dueDate','expectedTotalMinor','service'],
@@ -27,6 +27,10 @@ final class BillingAttempts
         if (!is_string($key) || !preg_match('/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/D', $key) ||
             !in_array($action, ['prepare','execute','dismiss','discard'], true)) {
             return [422, ['error' => 'Invalid billing attempt.']];
+        }
+        $fields = $action === 'prepare' ? ['action', 'key', 'path', 'payload'] : ['action', 'key'];
+        if (array_diff(array_keys($input), $fields)) {
+            return [422, ['error' => 'Unexpected billing attempt fields.']];
         }
         // The allocator manages its own transaction. Serialize attempt lifecycle
         // operations across that transaction and release the lock on disconnect.
@@ -55,8 +59,9 @@ final class BillingAttempts
 
     public function direct(string $operation, array $input, mixed $key, string $actor): array
     {
-        if (!is_string($key) || strlen($key) !== 36) {
-            return $this->submit($operation, $input, $key, $actor);
+        if (!is_string($key) || !preg_match('/^[A-Za-z0-9_-]{16,128}$/D', $key)
+            || array_diff(array_keys($input), self::FIELDS[$operation])) {
+            return [422, ['error' => 'Invalid invoice fields or idempotency key.']];
         }
         return $this->withKeyLock($key, function () use ($operation, $input, $key, $actor): array {
             if ($this->isReserved($key)) {

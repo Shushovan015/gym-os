@@ -1,6 +1,8 @@
 <?php
 declare(strict_types=1);
 
+require_once __DIR__ . '/ApiInput.php';
+
 final class Members
 {
     private const PROFILE_FIELDS = [
@@ -242,6 +244,9 @@ final class Members
             }
         }
         unset($value);
+        if (isset($profile['phone']) && !ApiInput::phone($profile['phone'])) {
+            return [422, ['error' => 'Invalid phone number.']];
+        }
         if (isset($profile['email']) && !filter_var($profile['email'], FILTER_VALIDATE_EMAIL)) {
             return [422, ['error' => 'Invalid email.']];
         }

@@ -34,6 +34,8 @@ try {
         'GYM_BACKUP_DIR', 'GYM_SMTP_HOST', 'GYM_SMTP_PORT', 'GYM_SMTP_ENCRYPTION', 'GYM_SMTP_FROM',
         'GYM_SMTP_USER', 'GYM_SMTP_PASSWORD', 'GYM_MEMBERS_WEBHOOK_URL', 'GYM_MEMBERS_WEBHOOK_SECRET'];
     if (!is_array($values) || !function_exists('putenv')) hostingUnavailable();
+    if (!is_string($values['GYM_DB_USER'] ?? null) || trim($values['GYM_DB_USER']) === ''
+        || strcasecmp(trim($values['GYM_DB_USER']), 'root') === 0) hostingUnavailable();
     foreach ($values as $name => $value) {
         if (!in_array($name, $allowed, true) || !is_string($value) || str_contains($value, chr(0))
             || !putenv($name . '=' . $value)) hostingUnavailable();

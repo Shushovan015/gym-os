@@ -1,3 +1,4 @@
+import "./verify-php-bundle.mjs";
 import { cpSync, existsSync, mkdirSync, mkdtempSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";

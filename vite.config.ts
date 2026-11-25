@@ -1,4 +1,4 @@
-import { defineConfig, type Plugin, type ProxyOptions } from "vite";
+import { defineConfig, loadEnv, type Plugin, type ProxyOptions } from "vite";
 import react from "@vitejs/plugin-react";
 import path from "path";
 
@@ -29,41 +29,63 @@ const enforcePhpRuntime: Plugin = {
   },
 };
 
-export default defineConfig(({ mode }) => ({
-  define: mode === "php" ? {
-    "import.meta.env.VITE_GYM_BACKEND": JSON.stringify("php"),
-    "import.meta.env.VITE_SUPABASE_URL": JSON.stringify(""),
-    "import.meta.env.VITE_SUPABASE_ANON_KEY": JSON.stringify(""),
-    "import.meta.env.VITE_N8N_MEMBERS_WEBHOOK_URL": JSON.stringify(""),
-    "import.meta.env.VITE_N8N_MEMBERS_WEBHOOK_SECRET": JSON.stringify(""),
-  } : undefined,
-  preview: { proxy: { ...(mode === "php" ? {} : backupRoutes), ...phpRoutes } },
-  plugins: mode === "php" ? [react(), enforcePhpRuntime] : [react()],
-  optimizeDeps: {
-    include: ["react-dom", "react-dom/client"],
-  },
-  server: {
-    proxy: {
-      ...backupRoutes,
-      ...phpRoutes,
-      "/n8n": {
-        target: "http://localhost:5678",
-        changeOrigin: true,
-        rewrite: (path) => path.replace(/^\/n8n/, ""),
+export default defineConfig(({ mode }) => {
+  const php = mode === "php";
+  const publicEnv = php ? {} : loadEnv(mode, process.cwd(), "VITE_");
+  const legacyUrl = publicEnv.VITE_SUPABASE_URL?.trim() ?? "";
+  const legacyKey = publicEnv.VITE_SUPABASE_ANON_KEY?.trim() ?? "";
+  if (legacyUrl) {
+    let url: URL | undefined;
+    try {
+      url = new URL(legacyUrl);
+    } catch {
+      // The check below reports a configuration error without printing the value.
+    }
+    if (!url || !["https:", "http:"].includes(url.protocol) || url.username || url.password || url.search || url.hash) {
+      throw new Error("VITE_SUPABASE_URL must be a public HTTP(S) base URL.");
+    }
+  }
+  if (legacyKey && !/^sb_publishable_[A-Za-z0-9_-]+$/.test(legacyKey)) {
+    let role: unknown;
+    try {
+      const parts = legacyKey.split(".");
+      if (parts.length === 3) role = JSON.parse(Buffer.from(parts[1], "base64url").toString()).role;
+    } catch {
+      // An unreadable JWT cannot be used as a public legacy key.
+    }
+    if (role !== "anon") throw new Error("VITE_SUPABASE_ANON_KEY must be a publishable or legacy anon key.");
+  }
+  return {
+    envPrefix: [],
+    build: { sourcemap: false },
+    define: {
+      "import.meta.env.VITE_GYM_BACKEND": JSON.stringify(php ? "php" : (publicEnv.VITE_GYM_BACKEND ?? "")),
+      "import.meta.env.VITE_SUPABASE_URL": JSON.stringify(legacyUrl),
+      "import.meta.env.VITE_SUPABASE_ANON_KEY": JSON.stringify(legacyKey),
+    },
+    preview: { proxy: { ...(php ? {} : backupRoutes), ...phpRoutes } },
+    plugins: php ? [react(), enforcePhpRuntime] : [react()],
+    optimizeDeps: {
+      include: ["react-dom", "react-dom/client"],
+    },
+    server: {
+      proxy: {
+        ...backupRoutes,
+        ...phpRoutes,
       },
     },
-  },
-  resolve: {
-    alias: {
-      ...(mode === "php" ? { "@src/Client/supabase": path.resolve(__dirname, "src/Client/legacyBackendUnavailable.ts") } : {}),
-      "@src": path.resolve(__dirname, "src"),
-      "@Redux": path.resolve(__dirname, "src/redux"),
-      "@Actions": path.resolve(__dirname, "src/redux/actions"),
-      "@Reducers": path.resolve(__dirname, "src/redux/reducers"),
-      "@Sagas": path.resolve(__dirname, "src/redux/sagas"),
-      "@Services": path.resolve(__dirname, "src/redux/services"),
-      "@Pages": path.resolve(__dirname, "src/pages"),
-      "@Routes": path.resolve(__dirname, "src/routes"),
+    resolve: {
+      alias: {
+        ...(php ? { "@src/Client/supabase": path.resolve(__dirname, "src/Client/legacyBackendUnavailable.ts") } : {}),
+        "@src": path.resolve(__dirname, "src"),
+        "@Redux": path.resolve(__dirname, "src/redux"),
+        "@Actions": path.resolve(__dirname, "src/redux/actions"),
+        "@Reducers": path.resolve(__dirname, "src/redux/reducers"),
+        "@Sagas": path.resolve(__dirname, "src/redux/sagas"),
+        "@Services": path.resolve(__dirname, "src/redux/services"),
+        "@Pages": path.resolve(__dirname, "src/pages"),
+        "@Routes": path.resolve(__dirname, "src/routes"),
+      },
     },
-  },
-}));
+  };
+});

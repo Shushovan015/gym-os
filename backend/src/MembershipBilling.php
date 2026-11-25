@@ -5,6 +5,8 @@ require_once __DIR__ . '/InvoiceNumbers.php';
 
 final class MembershipBilling
 {
+    private const PAYMENT_FIELDS = 'p.id, p.invoice_id, p.amount_minor, p.payment_method, p.payment_date,
+        p.reference, p.notes, p.is_reversal, p.reverses_payment_id, p.created_at';
     private const MAX_AMOUNT = 9007199254740991;
 
     public function __construct(private PDO $db)
@@ -17,7 +19,7 @@ final class MembershipBilling
         if ($id === false) {
             return [422, ['error' => 'Invalid member ID.']];
         }
-        $query = $this->db->prepare('SELECT p.*, i.invoice_number, i.currency_code, i.invoice_status
+        $query = $this->db->prepare('SELECT ' . self::PAYMENT_FIELDS . ', i.invoice_number, i.currency_code, i.invoice_status
             FROM invoice_payments p JOIN invoices i ON i.id = p.invoice_id WHERE i.member_ref = ?
             ORDER BY p.payment_date DESC, p.id DESC LIMIT 200');
         $query->execute([$id]);
@@ -37,7 +39,10 @@ final class MembershipBilling
         }
         $this->db->beginTransaction();
         try {
-            $query = $this->db->prepare("SELECT *,
+            $query = $this->db->prepare("SELECT id, invoice_number, member_ref, customer_name, customer_phone,
+                customer_email, billing_date, due_date, invoice_status, payment_status, currency_code, subtotal_minor,
+                discount_minor, tax_minor, total_minor, paid_minor, balance_minor, tax_enabled, tax_label,
+                tax_rate_basis_points, notes, cancellation_reason, created_at, legacy_source,
                 EXISTS (SELECT 1 FROM product_invoice_requests p WHERE p.invoice_id = invoices.id) AS php_product,
                 EXISTS (SELECT 1 FROM invoice_payments p JOIN membership_payment_requests m ON m.payment_id = p.id
                     WHERE p.invoice_id = invoices.id) AS php_membership FROM invoices WHERE id = ?");
@@ -47,9 +52,11 @@ final class MembershipBilling
                 $this->db->commit();
                 return [404, ['error' => 'Invoice was not found.']];
             }
-            $items = $this->db->prepare('SELECT * FROM invoice_items WHERE invoice_id = ? ORDER BY sort_order, id');
+            $items = $this->db->prepare('SELECT id, invoice_id, item_type, customer_type, product_id, variant_id, description,
+                quantity, unit_price_minor, unit_cost_minor, discount_minor, tax_minor, line_total_minor,
+                membership_period_start, membership_period_end FROM invoice_items WHERE invoice_id = ? ORDER BY sort_order, id');
             $items->execute([$id]);
-            $payments = $this->db->prepare('SELECT * FROM invoice_payments WHERE invoice_id = ? ORDER BY id');
+            $payments = $this->db->prepare('SELECT ' . self::PAYMENT_FIELDS . ' FROM invoice_payments p WHERE p.invoice_id = ? ORDER BY p.id');
             $payments->execute([$id]);
             foreach (['php_product', 'php_membership', 'tax_enabled'] as $field) {
                 $header[$field] = (bool) $header[$field];

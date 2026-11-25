@@ -17,6 +17,11 @@ $mode = $argv[1] ?? '';
 $actor = '00000000-0000-0000-0000-000000000001';
 $input = json_decode(stream_get_contents(STDIN), true, flags: JSON_THROW_ON_ERROR);
 switch ($mode) {
+    case 'promote-fixture-viewer':
+        $statement = $db->prepare("UPDATE admin_accounts SET role = 'admin' WHERE id = ? AND role = 'viewer'");
+        $statement->execute([$input]);
+        echo json_encode($statement->rowCount(), JSON_THROW_ON_ERROR);
+        break;
     case 'historical-document':
         try {
             echo (new HistoricalDocuments($db))->import('member', $input['id'], $input['path'], $input['sha256']);

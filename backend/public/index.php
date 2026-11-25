@@ -48,6 +48,7 @@ ini_set('display_errors', '0');
 header('Content-Type: application/json; charset=utf-8');
 header('Cache-Control: no-store');
 header('X-Content-Type-Options: nosniff');
+header('X-Frame-Options: DENY');
 
 if (($_SERVER['HTTPS'] ?? '') !== 'on') {
     respond(400, ['error' => 'HTTPS is required.']);
@@ -55,6 +56,12 @@ if (($_SERVER['HTTPS'] ?? '') !== 'on') {
 
 $path = parse_url($_SERVER['REQUEST_URI'], PHP_URL_PATH);
 $method = $_SERVER['REQUEST_METHOD'];
+if (strlen($_SERVER['QUERY_STRING'] ?? '') > 4096) {
+    respond(414, ['error' => 'Query string is too long.']);
+}
+if ($method === 'GET' && array_filter($_GET, 'is_array')) {
+    respond(422, ['error' => 'Query parameters must be scalar.']);
+}
 $routes = [
     '/api/auth/session' => 'GET',
     '/api/auth/login' => 'POST',
@@ -144,6 +151,20 @@ if ($method !== $routes[$path]) {
 }
 
 try {
+    $uploadFields = match ($path) {
+        '/api/members/upload-photo' => ['memberId'],
+        '/api/inventory/media/upload', '/api/studio/media/upload' => [],
+        default => null,
+    };
+    $limit = match ($path) {
+        '/api/auth/login' => 4096,
+        '/api/admin/legacy-import' => 8 * 1024 * 1024,
+        '/api/members/import-csv' => 2 * 1024 * 1024,
+        default => $uploadFields === null ? 65536 : 6 * 1024 * 1024,
+    };
+    if ($method === 'POST' && (int) ($_SERVER['CONTENT_LENGTH'] ?? 0) > $limit) {
+        respond(413, ['error' => 'Request body is too large.']);
+    }
     if ($path === '/api/public/shop') {
         respond(200, (new ShopContent(database()))->read(false));
     }
@@ -170,9 +191,17 @@ try {
         $media = new ProductMedia($db);
         $key = $_GET['key'] ?? null;
         $media->stream($key, false);
-        Auth::startSession();
-        if (((new Auth($db))->user()['role'] ?? null) === 'admin') $media->stream($key, true);
+        if (isset($_COOKIE[Auth::SESSION_NAME])) {
+            Auth::startSession();
+            if (((new Auth($db))->user()['role'] ?? null) === 'admin') $media->stream($key, true);
+        }
         respond(404, ['error' => 'Image not found.']);
+    }
+    if (!isset($_COOKIE[Auth::SESSION_NAME]) && $path !== '/api/auth/session') {
+        if ($method === 'POST') {
+            respond(403, ['error' => 'Invalid CSRF token.']);
+        }
+        respond(401, ['error' => 'Administrator access is required.']);
     }
     Auth::startSession();
     if ($method === 'POST' && !Auth::acceptsCsrf($_SERVER['HTTP_X_CSRF_TOKEN'] ?? null)) {
@@ -181,12 +210,37 @@ try {
     if ($path === '/api/auth/session' && !isset($_SESSION['account'])) {
         respond(200, ['user' => null, 'csrfToken' => Auth::csrf()]);
     }
+    if (!isset($_SESSION['account']) && $path !== '/api/auth/login') {
+        if ($path === '/api/auth/logout') {
+            respond(200, ['user' => null, 'csrfToken' => Auth::csrf()]);
+        }
+        respond(401, ['error' => 'Administrator access is required.']);
+    }
     $db = database();
     $auth = new Auth($db);
     if (!in_array($path, ['/api/auth/session', '/api/auth/login', '/api/auth/logout'], true)) {
         $user = $auth->user();
         if (($user['role'] ?? null) !== 'admin') {
             respond($user === null ? 401 : 403, ['error' => 'Administrator access is required.']);
+        }
+    }
+    if (isset($user) && $path !== '/api/auth/admin') {
+        session_write_close();
+    }
+    $type = strtolower(trim(explode(';', $_SERVER['CONTENT_TYPE'] ?? '')[0]));
+    if ($uploadFields !== null) {
+        if ($type !== 'multipart/form-data') {
+            respond(415, ['error' => 'Multipart form data is required.']);
+        }
+        if (array_diff(array_keys($_POST), $uploadFields) || array_diff(array_keys($_FILES), ['photo'])) {
+            respond(422, ['error' => 'Unexpected upload fields.']);
+        }
+        if (($_FILES['photo']['error'] ?? null) === UPLOAD_ERR_INI_SIZE) {
+            respond(413, ['error' => 'Uploaded image is too large.']);
+        }
+        if (!$auth->acceptsExpensiveRequest('upload', $user['id'])) {
+            header('Retry-After: 900');
+            respond(429, ['error' => 'Too many image uploads. Try again later.']);
         }
     }
     if ($path === '/api/attendance/history') {
@@ -274,6 +328,10 @@ try {
         respond($status, $result);
     }
     if ($path === '/api/admin/reports') {
+        if (!$auth->acceptsExpensiveRequest('report', $user['id'])) {
+            header('Retry-After: 900');
+            respond(429, ['error' => 'Too many report requests. Try again later.']);
+        }
         [$status, $result] = (new MonthlyReports($db))->load($_GET);
         respond($status, $result);
     }
@@ -319,23 +377,43 @@ try {
         respond($status, $result);
     }
     if ($method === 'POST' && $path !== '/api/auth/logout') {
-        $type = strtolower(trim(explode(';', $_SERVER['CONTENT_TYPE'] ?? '')[0]));
         if ($type !== 'application/json') {
             respond(415, ['error' => 'JSON is required.']);
         }
-        $limit = match ($path) {
-            '/api/auth/login' => 4096,
-            '/api/admin/legacy-import' => 8 * 1024 * 1024,
-            '/api/members/import-csv' => 2 * 1024 * 1024,
-            default => 65536,
-        };
         $body = file_get_contents('php://input', false, null, 0, $limit + 1);
         if ($body === false || strlen($body) > $limit) {
             respond(413, ['error' => 'Request body is too large.']);
         }
-        $input = json_decode($body, true);
-        if (!is_array($input) || array_is_list($input)) {
+        $input = json_decode($body, true, 32);
+        if (!is_array($input) || !str_starts_with(ltrim($body), '{')) {
             respond(400, ['error' => 'Invalid request body.']);
+        }
+        $fields = match ($path) {
+            '/api/auth/login' => ['email', 'password'],
+            '/api/members/import-csv' => ['rows'],
+            '/api/members/change' => ['action', 'ids', 'notes', 'all'],
+            '/api/members/fee-schedule' => ['memberId', 'mode', 'token'],
+            '/api/admin/legacy-import' => ['dryRun', 'members', 'memberships', 'bills'],
+            '/api/attendance/change' => ['memberId', 'date', 'action'],
+            '/api/attendance/holiday' => ['date', 'action', 'name'],
+            '/api/admin/holidays/change' => ['action', 'name', 'date', 'month', 'day', 'id', 'active', 'days'],
+            '/api/invoices/email/send' => ['invoiceId', 'expectedEmail', 'retryId'],
+            '/api/invoices/email/reconcile' => ['invoiceId', 'evidence'],
+            '/api/membership/cancel-invoice', '/api/invoices/products/cancel' => ['invoiceId', 'reason'],
+            '/api/inventory/stock' => ['variantId', 'type', 'quantityDelta', 'supplierId', 'reference', 'notes', 'costPriceMinor'],
+            '/api/inventory/catalog/save' => ['entity', 'id', 'fields', 'openingStock'],
+            '/api/inventory/catalog/delete' => ['entity', 'id'],
+            '/api/inventory/catalog/activation' => ['ids', 'active'],
+            '/api/studio/contact/save' => ['action', 'id', 'content', 'faq'],
+            '/api/studio/footer/save' => ['content'],
+            '/api/studio/home/save' => ['action', 'id', 'content', 'list', 'item'],
+            '/api/studio/facilities/save', '/api/studio/pricing/save', '/api/studio/proshop/save' => ['action', 'id', 'content', 'item'],
+            '/api/studio/trainers/save' => ['action', 'id', 'item', 'content', 'entity'],
+            '/api/studio/testimonials/save' => ['action', 'id', 'item'],
+            default => null,
+        };
+        if ($fields !== null && array_diff(array_keys($input), $fields)) {
+            respond(422, ['error' => 'Unexpected request fields.']);
         }
         if ($path === '/api/studio/contact/save') {
             [$status, $result] = (new ContactContent($db))->save($input, $user['id']);
@@ -398,7 +476,6 @@ try {
             respond($status, $result);
         }
         if ($path === '/api/invoices/email/send' || $path === '/api/invoices/email/reconcile') {
-            session_write_close();
             $mail = new InvoiceMail($db);
             [$status, $result] = $path === '/api/invoices/email/send' ? $mail->send($input, $user['id']) : $mail->reconcile($input, $user['id']);
             respond($status, $result);
@@ -426,14 +503,14 @@ try {
             respond($status, $result);
         }
         if ($path === '/api/members/fee-schedule') {
-            $memberId = filter_var($input['memberId'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+            $memberId = $input['memberId'] ?? null;
             $mode = $input['mode'] ?? null;
-            if (!$memberId || !in_array($mode, ['preview', 'apply'], true)
-                || ($mode === 'apply' && !is_string($input['token'] ?? null))) {
+            if (!is_int($memberId) || $memberId < 1 || !in_array($mode, ['preview', 'apply'], true)
+                || ($mode === 'apply' && (!is_string($input['token'] ?? null) || !preg_match('/^[a-f0-9]{64}$/D', $input['token'])))) {
                 respond(422, ['error' => 'Invalid fee schedule request.']);
             }
             try {
-                respond(200, (new MembershipFeeSchedule($db))->member($memberId, $mode, $input['token'] ?? null));
+                respond(200, (new MembershipFeeSchedule($db))->member($memberId, $mode, $mode === 'apply' ? $input['token'] : null, $user['id']));
             } catch (DomainException $error) {
                 respond(409, ['error' => $error->getMessage()]);
             }
@@ -457,16 +534,22 @@ try {
             }
             respond($status, $result);
         }
+        if ($path !== '/api/auth/login') {
+            respond(404, ['error' => 'Route not found.']);
+        }
         $status = $auth->login($input, $_SERVER['REMOTE_ADDR'] ?? '');
         if ($status !== 200) {
+            if ($status === 429) header('Retry-After: 900');
             respond($status, ['error' => $status === 429 ? 'Try again later.' : 'Invalid credentials.']);
         }
     }
     if ($path === '/api/auth/logout') {
         $auth->logout();
     }
-    $user = $user ?? $auth->user();
-    respond(200, ['user' => $user, 'csrfToken' => Auth::csrf()]);
+    if ($path === '/api/auth/admin') {
+        respond(200, ['user' => $user, 'csrfToken' => Auth::csrf()]);
+    }
+    respond(200, ['user' => $auth->user(), 'csrfToken' => Auth::csrf()]);
 } catch (Throwable $error) {
     error_log('Gym API request failed: ' . $error::class . ' (' . $error->getCode() . ')');
     respond(500, ['error' => 'The request could not be completed.']);

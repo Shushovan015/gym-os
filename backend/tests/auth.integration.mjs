@@ -1,5 +1,5 @@
 ﻿import assert from "node:assert/strict";
-import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomInt, randomUUID } from "node:crypto";
 import { spawn, spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync, existsSync } from "node:fs";
 import { createServer } from "node:net";
@@ -39,9 +39,10 @@ test("authentication, members, private photos and attendance on MariaDB", async 
   const id = randomUUID();
   const admin = `${id}@example.test`;
   const viewer = `${randomUUID()}@example.test`;
+  const viewerId = randomUUID();
   const password = randomBytes(24).toString("hex");
   php("backend/bin/account.php", ["create", id, admin, "admin"], password);
-  php("backend/bin/account.php", ["create", randomUUID(), viewer, "viewer"], password);
+  php("backend/bin/account.php", ["create", viewerId, viewer, "viewer"], password);
 
   const port = await testPort();
   const smtp = await startSmtp(t);
@@ -129,6 +130,9 @@ test("authentication, members, private photos and attendance on MariaDB", async 
   }
 
   await request("admin", 401);
+  await request("members/save", 401, { full_name: "Anonymous fixture" });
+  await request("members/change", 401, { action: "delete", ids: [1] });
+  await request("admin/legacy-import", 401, { dryRun: false, sql: "fixture" });
   await request("admin", 401, undefined, true, { Authorization: "Bearer synthetic.supabase.session" });
   await request("studio/contact", 401);
   await request("studio/home", 401);
@@ -153,6 +157,12 @@ test("authentication, members, private photos and attendance on MariaDB", async 
   await request("admin", 401);
   cookie = authenticatedCookie;
   await request("admin", 200);
+  for (const [type, body, status] of [["text/plain", "not JSON", 415], ["application/json", "{", 400]]) {
+    const response = await fetch(`http://127.0.0.1:${port}/api/members/save`, {
+      method: "POST", headers: { Cookie: cookie, "Content-Type": type, "X-CSRF-Token": csrf }, body,
+    });
+    assert.equal(response.status, status);
+  }
   const backupListing = await request("admin/backups", 200);
   assert.equal(backupListing.configured, true);
   assert.deepEqual(backupListing.archives.map(({ name }) => name), [archiveName]);
@@ -287,7 +297,7 @@ test("authentication, members, private photos and attendance on MariaDB", async 
   const profile = {
     member_id: randomUUID(),
     full_name: "Mina Sharma",
-    phone: "+977" + randomBytes(6).toString("hex"),
+    phone: "+977" + randomInt(100000000, 1000000000),
     membership_type: "Monthly",
     membership_status: "active",
     start_date: "2024-02-29",
@@ -354,6 +364,7 @@ test("authentication, members, private photos and attendance on MariaDB", async 
   smtp.behavior = "accept";
   const key = paymentKey();
   await request("membership/payments", 403, paymentBody, false, key);
+  await request("membership/payments", 422, { ...paymentBody, isPaid: true }, true, key);
   const payment = await request("membership/payments", 201, paymentBody, true, key);
   assert.deepEqual(await request("membership/payments", 200, paymentBody, true, key), payment);
   const receiptPath = `invoices/receipt?id=${payment.invoice_id}`;
@@ -494,6 +505,8 @@ test("authentication, members, private photos and attendance on MariaDB", async 
   assert.deepEqual(await request("invoices/services/issue", 200, trainingBill, true, trainingKey), training);
   const trainingReceipt = await request(`invoices/receipt?id=${training.invoice_id}`, 200);
   assert.equal(trainingReceipt.items[0].description, trainingName);
+  assert.equal(Object.hasOwn(trainingReceipt.invoice, "created_by"), false);
+  assert.equal(Object.hasOwn(trainingReceipt.payments[0], "received_by"), false);
   assert.equal(trainingReceipt.items[0].item_type, "personal_training");
   assert.equal(trainingReceipt.invoice.balance_minor, 105000);
   await request("invoices/products/cancel", 200, { invoiceId: training.invoice_id, reason: "Service cancelled" });
@@ -549,9 +562,9 @@ test("authentication, members, private photos and attendance on MariaDB", async 
     form.set("photo", new Blob([contents], { type: "image/png" }), "portrait.png");
     return form;
   };
-  const photo = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jKnEAAAAASUVORK5CYII=", "base64");
   const catalogUpload = "inventory/media/upload";
   const catalogBytes = Buffer.from(php("backend/tests/billing-worker.php", ["media-fixture"], "null"), "base64");
+  const photo = catalogBytes;
   const catalogPhoto = () => {
     const image = new FormData();
     image.set("photo", new Blob([catalogBytes], { type: "application/octet-stream" }), "untrusted.php");
@@ -671,10 +684,15 @@ test("authentication, members, private photos and attendance on MariaDB", async 
   const upload = await request("members/upload-photo", 201, buildUpload(photo));
   const photoPath = upload.url.replace(/^\/api\//, "");
   assert.equal((await request(details, 200)).member.photo_url, upload.url);
-  assert.deepEqual(await request(photoPath, 200), photo);
+  const servedPhoto = await request(photoPath, 200);
+  assert.deepEqual(servedPhoto.subarray(0, 8), photo.subarray(0, 8));
+  assert.ok(!servedPhoto.includes("untrusted fixture trailer"));
+  const sanitizedUpload = await request("members/upload-photo", 201,
+    buildUpload(Buffer.concat([photo, Buffer.from("untrusted fixture trailer")])));
+  assert.ok(!(await request(sanitizedUpload.url.replace(/^\/api\//, ""), 200)).includes("untrusted fixture trailer"));
   const portraitEnv = { ...mediaEnv, GYM_PRIVATE_MEDIA_DIR: mediaDirectory };
   const migratedPortrait = php("backend/bin/product-media.php",
-    ["import", "member-portrait", String(member.id), upload.url, legacyFile, facilityDigest], undefined, portraitEnv).trim();
+    ["import", "member-portrait", String(member.id), sanitizedUpload.url, legacyFile, facilityDigest], undefined, portraitEnv).trim();
   assert.equal((await publicFetch(migratedPortrait)).status, 401);
   assert.equal((await request(details, 200)).member.photo_url, migratedPortrait);
   assert.ok((await request(migratedPortrait.replace(/^\/api\//, ""), 200)).length > 0);
@@ -811,6 +829,7 @@ test("authentication, members, private photos and attendance on MariaDB", async 
   assert.equal(currentSettings.memberWebhookConfigured, true);
   assert.deepEqual(Object.keys(currentSettings).sort(), ["memberWebhookConfigured", "settings", "smtpConfigured"]);
   assert.ok(!JSON.stringify(currentSettings).includes(webhookSecret));
+  assert.equal(Object.hasOwn(currentSettings.settings, "bill_sender_email"), false);
   const historicalReceiptPath = `invoices/receipt?id=${replayed.invoice_id}`;
   const historicalInvoice = (await request(historicalReceiptPath, 200)).invoice;
   const currentNumber = Number(historicalInvoice.invoice_number);
@@ -819,6 +838,7 @@ test("authentication, members, private photos and attendance on MariaDB", async 
     invoice_start_number: floor, tax_enabled: true, tax_label: "Fixture Tax", tax_rate_basis_points: 1000,
     weekly_closing_day: (currentSettings.settings.weekly_closing_day + 1) % 7 };
   await request(settingsSave, 403, revisedSettings, false);
+  await request(settingsSave, 422, { ...revisedSettings, role: "admin" });
   await request(settingsSave, 422, { ...revisedSettings, weekly_closing_day: 7 });
   await request(settingsSave, 422, { ...revisedSettings, tax_rate_basis_points: 10001 });
   await request(settingsSave, 409, { ...revisedSettings, invoice_start_number: currentNumber });
@@ -887,7 +907,7 @@ test("authentication, members, private photos and attendance on MariaDB", async 
   const csvCode = randomUUID();
   const csvName = `CSV fixture ${csvCode}`;
   const csvSearch = `members?search=${encodeURIComponent(csvName)}`;
-  const csvRow = { member_id: csvCode, full_name: csvName, phone: "+977" + randomBytes(6).toString("hex"),
+  const csvRow = { member_id: csvCode, full_name: csvName, phone: "+977" + randomInt(100000000, 1000000000),
     membership_status: "active", membership_type: "monthly", payment_status: "paid", payment_due_date: null };
   await request(csvPath, 403, { rows: [csvRow] }, false);
   await request(csvPath, 422, { rows: [csvRow, csvRow] });
@@ -912,7 +932,8 @@ test("authentication, members, private photos and attendance on MariaDB", async 
   await request("admin", 401);
   await request("session", 200);
   await request("login", 401, { email: admin, password });
-  assert.equal((await request("login", 200, { email: viewer, password, role: "admin" })).user.role, "viewer");
+  await request("login", 422, { email: viewer, password, role: "admin" });
+  assert.equal((await request("login", 200, { email: viewer, password })).user.role, "viewer");
   await request("admin", 403);
   await request(dashboardPath, 403);
   await request(reportPath, 403);
@@ -964,6 +985,10 @@ test("authentication, members, private photos and attendance on MariaDB", async 
   await request(monthHolidays, 403);
   await request(holidaysChange, 403, template);
   await request(attendance, 403, { ...mark, date: "2024-02-29" });
+  assert.equal(php("backend/tests/billing-worker.php", ["promote-fixture-viewer"], JSON.stringify(viewerId)), "1");
+  await request("admin", 401);
+  await request("session", 200);
+  assert.equal((await request("login", 200, { email: viewer, password })).user.role, "admin");
   await request("logout", 200, {});
   await request("admin", 401);
   await request(photoPath, 401);

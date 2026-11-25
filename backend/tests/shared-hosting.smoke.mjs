@@ -124,6 +124,17 @@ test("loads the Apache PHP package in Chromium with non-local network requests b
       await eventually(() => apiResponses.get(api) === 200, `No successful PHP response from ${api}.`);
     }
     await visit("/about", "A simple process, repeated well.");
+    const headers = await evaluate(`(async () => {
+      const response = await fetch("/");
+      return Object.fromEntries(response.headers.entries());
+    })()`);
+    assert.match(headers["strict-transport-security"], /^max-age=31536000/);
+    assert.equal(headers["x-content-type-options"], "nosniff");
+    assert.match(headers["x-frame-options"], /^DENY$/i);
+    assert.match(headers["content-security-policy"], /script-src 'self'/);
+    for (const path of ["/.env", "/.git/config", "/backup.sql", "/assets/unexpected.php"]) {
+      assert.equal(await evaluate(`fetch(${JSON.stringify(path)}).then((response) => response.status)`), 403, path);
+    }
     assert.equal(apiResponses.get("/api/public/footer"), 200);
   }
   await send("Page.navigate", { url: origin + "/admin/settings" });

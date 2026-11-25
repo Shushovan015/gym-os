@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 final class Auth
 {
+    public const SESSION_NAME = '__Host-gym';
     private const IDLE_SECONDS = 1800;
     private const SESSION_SECONDS = 43200;
     private const RATE_WINDOW = 900;
@@ -14,7 +15,7 @@ final class Auth
     public static function startSession(): void
     {
         if (!session_start([
-            'name' => '__Host-gym',
+            'name' => self::SESSION_NAME,
             'cache_limiter' => '',
             'use_strict_mode' => 1,
             'use_only_cookies' => 1,
@@ -62,7 +63,8 @@ final class Auth
         $statement = $this->db->prepare('SELECT id, email, role, session_version FROM admin_accounts WHERE id = ? AND enabled = 1');
         $statement->execute([$_SESSION['account']]);
         $account = $statement->fetch(PDO::FETCH_ASSOC);
-        if (!$account || (int) $account['session_version'] !== $_SESSION['version']) {
+        if (!$account || (int) $account['session_version'] !== $_SESSION['version']
+            || $account['role'] !== ($_SESSION['role_at_login'] ?? null)) {
             $this->clearIdentity();
             return null;
         }
@@ -81,7 +83,7 @@ final class Auth
         if ($email === null || !is_string($password) || strlen($password) > 72 || str_contains($password, "\0")) {
             return 401;
         }
-        $statement = $this->db->prepare('SELECT id, password_hash, session_version FROM admin_accounts WHERE email = ? AND enabled = 1');
+        $statement = $this->db->prepare('SELECT id, password_hash, session_version, role FROM admin_accounts WHERE email = ? AND enabled = 1');
         $statement->execute([$email]);
         $account = $statement->fetch(PDO::FETCH_ASSOC);
         $fallback = '$2y$10$C6UzMDM.H6dfI/f/IKcEe.6ijgN.4Ml.qeEOGuZK1acExq/L9Bz0e';
@@ -92,6 +94,7 @@ final class Auth
         $this->clearIdentity();
         $_SESSION['account'] = $account['id'];
         $_SESSION['version'] = (int) $account['session_version'];
+        $_SESSION['role_at_login'] = $account['role'];
         $_SESSION['last_seen'] = $_SESSION['signed_in'] = time();
         return 200;
     }
@@ -115,12 +118,22 @@ final class Auth
 
     private function consumeAttempts(?string $email, string $ip): bool
     {
-        $now = time();
-        $cutoff = $now - self::RATE_WINDOW;
         $scopes = ['ip:' . $ip => 30];
         if ($email !== null) {
             $scopes['email:' . $email] = 10;
         }
+        return $this->consumeLimits($scopes);
+    }
+
+    public function acceptsExpensiveRequest(string $operation, string $actor): bool
+    {
+        return $this->consumeLimits([$operation . ':' . $actor => 30]);
+    }
+
+    private function consumeLimits(array $scopes): bool
+    {
+        $now = time();
+        $cutoff = $now - self::RATE_WINDOW;
         $this->db->beginTransaction();
         try {
             $upsert = $this->db->prepare(

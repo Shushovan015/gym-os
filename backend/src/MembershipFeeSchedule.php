@@ -156,7 +156,7 @@ final class MembershipFeeSchedule
         return count($plan['fees']);
     }
 
-    public function member(int $id, string $mode, ?string $expected = null): array
+    public function member(int $id, string $mode, ?string $expected = null, ?string $actor = null): array
     {
         $this->db->beginTransaction();
         try {
@@ -174,6 +174,9 @@ final class MembershipFeeSchedule
                 $this->db->prepare("UPDATE membership_fees SET status = 'overdue'
                     WHERE member_id = ? AND billing_period_bs IS NOT NULL AND status = 'unpaid' AND due_date < ?")
                     ->execute([$id, $this->today]);
+            }
+            if ($mode === 'apply' && $actor !== null && $plan['blocking'] === null) {
+                audit($this->db, 'membership.fee_schedule.apply', $actor);
             }
             $this->db->commit();
             return $plan;

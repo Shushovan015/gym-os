@@ -1,6 +1,6 @@
 import { Link } from "react-router-dom";
 import { useEffect, useMemo, useState } from "react";
-import { LockKeyhole, Save, ShieldCheck, UploadCloud } from "lucide-react";
+import { Save, UploadCloud } from "lucide-react";
 import { supabase } from "@src/Client/supabase";
 import { phpGet, phpPost, usePhpApi } from "@src/Client/phpApi";
 import {
@@ -24,8 +24,6 @@ import PhpBackupPanel from "./PhpBackupPanel";
 type SettingsErrors = Partial<Record<keyof AdminSettingsType, string>>;
 type PhpSettings = { settings: AdminSettingsType; smtpConfigured: boolean; memberWebhookConfigured: boolean };
 
-const n8nWebhookConfigured = Boolean((import.meta.env.VITE_N8N_MEMBERS_WEBHOOK_URL as string | undefined)?.trim());
-const n8nSecretConfigured = Boolean((import.meta.env.VITE_N8N_MEMBERS_WEBHOOK_SECRET as string | undefined)?.trim());
 
 const membershipOptions = membershipTypes.map((value) => ({ value, label: value.charAt(0).toUpperCase() + value.slice(1) }));
 const warningOptions = [
@@ -149,7 +147,7 @@ export default function AdminSettings() {
       attendance_holiday_lock: form.attendance_holiday_lock,
       invoice_prefix: form.invoice_prefix.trim().toUpperCase(),
       invoice_start_number: form.invoice_start_number,
-      bill_sender_email: form.bill_sender_email?.trim() || null,
+      ...(!usePhpApi ? { bill_sender_email: form.bill_sender_email?.trim() || null } : {}),
       currency_code: form.currency_code.trim().toUpperCase(),
       currency_minor_unit: form.currency_minor_unit,
       tax_enabled: form.tax_enabled,
@@ -300,43 +298,17 @@ export default function AdminSettings() {
         </div>
 
         <div className="space-y-6">
-          <AdminCard>
+          {usePhpApi && <AdminCard>
             <AdminSectionTitle title="Notification status" />
-            {usePhpApi ? (<>
-              <div className="mt-5 flex items-center justify-between gap-3 rounded-lg border border-slate-800 bg-slate-900/60 p-3">
-                <span className="text-sm text-slate-300">Invoice email (SMTP)</span>
-                <AdminBadge tone={smtpConfigured ? "success" : "muted"}>{smtpConfigured ? "Configured" : "Not configured"}</AdminBadge>
-              </div>
-              <div className="mt-3 flex items-center justify-between gap-3 rounded-lg border border-slate-800 bg-slate-900/60 p-3">
-                <span className="text-sm text-slate-300">Member webhook</span>
-                <AdminBadge tone={memberWebhookConfigured ? "success" : "muted"}>{memberWebhookConfigured ? "Configured" : "Not configured"}</AdminBadge>
-              </div>
-            </>) : <>
-            <div className="mt-5 space-y-3">
-              <div className="flex items-center justify-between gap-3 rounded-lg border border-slate-800 bg-slate-900/60 p-3">
-                <div className="flex items-center gap-2 text-sm text-slate-300">
-                  <ShieldCheck className="h-4 w-4 text-amber-300" />
-                  n8n member webhook URL
-                </div>
-                <AdminBadge tone={n8nWebhookConfigured ? "success" : "muted"}>
-                  {n8nWebhookConfigured ? "Configured" : "Not configured"}
-                </AdminBadge>
-              </div>
-              <div className="flex items-center justify-between gap-3 rounded-lg border border-slate-800 bg-slate-900/60 p-3">
-                <div className="flex items-center gap-2 text-sm text-slate-300">
-                  <LockKeyhole className="h-4 w-4 text-amber-300" />
-                  Webhook secret
-                </div>
-                <AdminBadge tone={n8nSecretConfigured ? "success" : "muted"}>
-                  {n8nSecretConfigured ? "Masked" : "Not configured"}
-                </AdminBadge>
-              </div>
+            <div className="mt-5 flex items-center justify-between gap-3 rounded-lg border border-slate-800 bg-slate-900/60 p-3">
+              <span className="text-sm text-slate-300">Invoice email (SMTP)</span>
+              <AdminBadge tone={smtpConfigured ? "success" : "muted"}>{smtpConfigured ? "Configured" : "Not configured"}</AdminBadge>
             </div>
-            <AdminNotice tone="warning" title="Secret handling">
-              Browser-visible `VITE_` values are not server secrets. Keep Supabase service-role keys and true signing secrets out of frontend code.
-            </AdminNotice>
-            </>}
-          </AdminCard>
+            <div className="mt-3 flex items-center justify-between gap-3 rounded-lg border border-slate-800 bg-slate-900/60 p-3">
+              <span className="text-sm text-slate-300">Member webhook</span>
+              <AdminBadge tone={memberWebhookConfigured ? "success" : "muted"}>{memberWebhookConfigured ? "Configured" : "Not configured"}</AdminBadge>
+            </div>
+          </AdminCard>}
 
           <AdminCard>
             <AdminSectionTitle title="Admin account and security" />

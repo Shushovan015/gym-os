@@ -16,13 +16,13 @@ Copy `config.example.php` to `config.php` on the host and fill in the database c
 
 ### Install a fresh database and create the first administrator
 
-In DirectAdmin on the staging account, create a new empty MariaDB database and assign a dedicated database user scoped to that database. Confirm that the private `config.php` names that exact database. Run the following in the hosting shell. Replace the private directory and administrator email.
+In DirectAdmin on the staging account, create a new empty MariaDB database and assign a dedicated database user scoped to that database. Create separate runtime and migration accounts scoped to that database. Keep the runtime settings in private `config.php`. Create a neighboring private `migration.php` containing only the same database DSN and the migration account credentials. Run the following in the hosting shell. See the [trust boundary and deployment gates](php-security-hardening.md) for privilege and runtime requirements. Replace the private directory and administrator email.
 
 ```bash
 set -e
 set +x
 cd /home/ACCOUNT/gym-private
-export GYM_CONFIG_FILE="$PWD/config.php"
+export GYM_CONFIG_FILE="$PWD/migration.php"
 php backend/bin/migrate.php install
 php backend/bin/migrate.php verify
 admin_id=$(php -r '$s=bin2hex(random_bytes(16)); printf("%s-%s-4%s-8%s-%s",substr($s,0,8),substr($s,8,4),substr($s,13,3),substr($s,17,3),substr($s,20,12));')
@@ -32,7 +32,7 @@ printf '%s\n' "$gym_first_password" | php backend/bin/account.php create "$admin
 unset gym_first_password GYM_CONFIG_FILE
 ```
 
-Installation refuses a database that already contains tables, views, routines, or events. The installer applies all migrations, including indexes, relationships and required settings seeds. It leaves members, attendance, invoices, payments, stock and accounts empty until added. If the initial install fails partway, preserve the error and use a new empty database after resolving it. Save the administrator UUID in the private operator records. Sign in at `https://STAGING_HOST/admin/login`. Use `account.php reset UUID` with the same private configuration and a password on stdin for recovery. For reviewed release upgrades, use the separate `migrate.php apply` command after taking a verified backup.
+Installation refuses a database that already contains tables, views, routines, or events. The installer applies all migrations, including indexes, relationships and required settings seeds. It leaves members, attendance, invoices, payments, stock and accounts empty until added. If the initial install fails partway, preserve the error and use a new empty database after resolving it. Save the administrator UUID in the private operator records. Sign in at `https://STAGING_HOST/admin/login`. Use `account.php reset UUID` with the private migration configuration and a password on stdin for recovery. For reviewed release upgrades, use the separate `migrate.php apply` command after taking a verified backup.
 
 Use PDO MySQL, GD with JPEG/PNG/WebP, Fileinfo, OpenSSL, sessions and Zip with AES-256. Upload settings need room for a 5 MiB image and its multipart overhead. The legacy import reads a JSON body of up to 8 MiB. Keep PHP errors in protected server logs and verify private paths are permitted by `open_basedir`, if enabled.
 

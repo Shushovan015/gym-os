@@ -98,14 +98,6 @@ type CsvParsedRow = MemberForm & {
   warnings: string[];
 };
 
-type N8nMembersEventPayload = {
-  event_type: "member_created" | "member_updated" | "members_imported";
-  source: "admin_manual" | "admin_csv_import";
-  member_ids: string[];
-  count: number;
-  occurred_at: string;
-};
-
 const csvHeaders = [
   "member_id",
   "full_name",
@@ -121,8 +113,6 @@ const csvHeaders = [
   "notes",
 ] as const;
 
-const n8nMembersWebhookUrl = (import.meta.env.VITE_N8N_MEMBERS_WEBHOOK_URL as string | undefined)?.trim();
-const n8nMembersWebhookSecret = (import.meta.env.VITE_N8N_MEMBERS_WEBHOOK_SECRET as string | undefined)?.trim();
 
 const rowsPerPage = 10;
 const membershipOptions = [{ value: "all", label: "All memberships" }, ...membershipStatuses.map((value) => ({ value, label: statusLabel(value) })), { value: "expiring", label: "Expiring soon" }];
@@ -143,10 +133,6 @@ const sortOptions = [
   { value: "end_date_asc", label: "Membership end date" },
   { value: "created_desc", label: "Recently created" },
 ];
-
-function errorMessage(error: unknown) {
-  return error instanceof Error ? error.message : "Unknown error";
-}
 
 function parseCsvLine(line: string): string[] {
   const fields: string[] = [];
@@ -175,26 +161,6 @@ function parseCsvLine(line: string): string[] {
 
   fields.push(current.trim());
   return fields;
-}
-
-async function notifyN8nMembers(payload: N8nMembersEventPayload) {
-  if (!n8nMembersWebhookUrl) return { ok: false, skipped: true, error: "Webhook URL not configured" };
-
-  try {
-    const headers: Record<string, string> = { "Content-Type": "application/json" };
-    if (n8nMembersWebhookSecret) headers["x-gym-secret"] = n8nMembersWebhookSecret;
-
-    const response = await fetch(n8nMembersWebhookUrl, {
-      method: "POST",
-      headers,
-      body: JSON.stringify(payload),
-    });
-
-    if (!response.ok) return { ok: false, skipped: false, error: `HTTP ${response.status}` };
-    return { ok: true, skipped: false, error: "" };
-  } catch (error) {
-    return { ok: false, skipped: false, error: errorMessage(error) };
-  }
 }
 
 function membershipTermLabel(member: MemberRow, todayAd: string) {
@@ -582,14 +548,6 @@ const loadMembers = async () => {
       return;
     }
 
-    await notifyN8nMembers({
-      event_type: editingId ? "member_updated" : "member_created",
-      source: "admin_manual",
-      member_ids: [payload.member_id],
-      count: 1,
-      occurred_at: new Date().toISOString(),
-    });
-
     setSaving(false);
     setFormOpen(false);
     await loadMembers();
@@ -868,26 +826,12 @@ const loadMembers = async () => {
       return;
     }
 
-    const webhookResult = await notifyN8nMembers({
-      event_type: "members_imported",
-      source: "admin_csv_import",
-      member_ids: payload.map((row) => row.member_id),
-      count: payload.length,
-      occurred_at: new Date().toISOString(),
-    });
-
     setImporting(false);
     setCsvRows([]);
     setCsvName("");
     setCsvOpen(false);
     await loadMembers();
-    setMessage(
-      webhookResult.ok
-        ? `Imported ${payload.length} members and webhook notified.`
-        : webhookResult.skipped
-          ? `Imported ${payload.length} members. Webhook is not configured.`
-          : `Imported ${payload.length} members but webhook failed: ${webhookResult.error}`
-    );
+    setMessage(`Imported ${payload.length} members.`);
   };
 
   const selectedMasterAction = masterAction ? masterActions[masterAction] : null;
@@ -1568,9 +1512,9 @@ const loadMembers = async () => {
         }
       >
         <div className="space-y-4">
-          <AdminNotice tone={(usePhpApi ? phpWebhookConfigured : n8nMembersWebhookUrl) ? "success" : "warning"}>
-            Member webhook is {(usePhpApi ? phpWebhookConfigured : n8nMembersWebhookUrl) ? "configured" : "unconfigured"}.
-          </AdminNotice>
+          {usePhpApi && <AdminNotice tone={phpWebhookConfigured ? "success" : "warning"}>
+            Member webhook is {phpWebhookConfigured ? "configured" : "unconfigured"}.
+          </AdminNotice>}
           <AdminField label="CSV file">
             <AdminInput type="file" accept=".csv,text/csv" onChange={parseCsv} />
           </AdminField>

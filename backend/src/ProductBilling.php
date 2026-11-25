@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 
+require_once __DIR__ . '/ApiInput.php';
 require_once __DIR__ . '/InvoiceNumbers.php';
 require_once __DIR__ . '/Stock.php';
 
@@ -34,8 +35,8 @@ final class ProductBilling
             ($member === null && (!is_string($name) || trim($name) === '')) ||
             ($payment !== null && !self::money($payment)) ||
             ($expectedTotal !== null && !self::money($expectedTotal)) ||
-            ($phone !== null && (!is_string($phone) || strlen($phone) > 255)) ||
-            ($email !== null && (!is_string($email) || strlen($email) > 255)) ||
+            ($phone !== null && $phone !== '' && !ApiInput::phone($phone)) ||
+            ($email !== null && $email !== '' && (!is_string($email) || strlen($email) > 254 || !filter_var($email, FILTER_VALIDATE_EMAIL))) ||
             ($notes !== null && (!is_string($notes) || strlen($notes) > 2000)) ||
             !in_array($method, ['cash','card','bank_transfer','digital_wallet','other'], true) ||
             ($due !== null && (!is_string($due) || !preg_match('/^([1-9][0-9]{3})-([0-9]{2})-([0-9]{2})$/D', $due, $parts) ||
@@ -45,6 +46,10 @@ final class ProductBilling
         $items = [];
         $quantities = [];
         foreach ($lines as $line) {
+            if (!is_array($line) || array_diff(array_keys($line),
+                ['variantId', 'customerType', 'quantity', 'discountMinor', 'expectedUnitPriceMinor'])) {
+                return [422, ['error' => 'Invalid product invoice line.']];
+            }
             $id = $line['variantId'] ?? null;
             $type = $line['customerType'] ?? 'general';
             $quantity = $line['quantity'] ?? null;
@@ -68,7 +73,8 @@ final class ProductBilling
             $price = $service['unitPriceMinor'] ?? null;
             $discount = $service['discountMinor'] ?? 0;
             $plan = $service['planId'] ?? null;
-            if (!in_array($kind, ['personal_training', 'miscellaneous'], true) ||
+            if (array_diff(array_keys($service), ['kind', 'planId', 'description', 'unitPriceMinor', 'discountMinor']) ||
+                !in_array($kind, ['personal_training', 'miscellaneous'], true) ||
                 ($kind === 'personal_training' && (!is_int($plan) || $plan < 1)) ||
                 ($kind === 'miscellaneous' && (!is_string($description) || trim($description) === '' || strlen($description) > 1000)) ||
                 !self::money($price) || $price === 0 || !self::money($discount) || $discount > $price) {
