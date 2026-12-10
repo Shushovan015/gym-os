@@ -2,6 +2,8 @@
 
 Start with the existing fresh installation on the cpanel-release-2026-12-10 tag. Use this guide for later updates. The update ZIP replaces compiled frontend and PHP code and can append approved MariaDB migrations. It leaves the installed configuration, sessions, photos, catalog media, logs, encrypted backups and document-root settings in place. The account runs PHP CLI and Bash. Node.js and Composer run on your computer or CI.
 
+If you are starting from the original installer or have no local source checkout, use the [standalone updater handoff](CPANEL-UPDATE-COMPATIBILITY.md) for the verified download, checksum and one-time installation commands.
+
 ## One-time setup
 
 1. Keep the Git repository **private**. Keep the fresh-install ZIP and its checksum for recovery. In VS Code, open the repository and switch to your maintenance branch. Keep .env files, private configs and keys out of Git.
