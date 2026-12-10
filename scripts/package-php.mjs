@@ -17,25 +17,35 @@ const versions = (packages) => packages.map(({ name, version }) => `${name}@${ve
 if (versions(manifest.packages) !== versions(installed.packages)) {
   throw new Error("Composer dependencies differ from the production lock. Run composer install --no-dev in backend.");
 }
-const outputParent = join(root, ".runtime");
+const workDirectory = join(root, ".runtime");
+const outputParent = join(root, "releases");
+mkdirSync(workDirectory, { recursive: true });
 mkdirSync(outputParent, { recursive: true });
-const release = mkdtempSync(join(outputParent, "gym-php-release-"));
+const release = mkdtempSync(join(workDirectory, "aa-health-club-"));
 const publicRoot = join(release, "public_html");
 const privateRoot = join(release, "gym-private");
 
 cpSync(join(root, "dist"), publicRoot, { recursive: true });
 cpSync(join(template, "public"), publicRoot, { recursive: true });
 mkdirSync(privateRoot);
-for (const name of ["config.example.php", "migration.example.php"]) {
+for (const name of ["config.example.php", "migration.example.php", "backup.sh", "backup.env.example"]) {
   cpSync(join(template, name), join(privateRoot, name));
 }
 const privateBackend = join(privateRoot, "backend");
 mkdirSync(privateBackend);
-for (const entry of ["src", "bin", "database", "public", "composer.json", "composer.lock", "vendor"]) {
+for (const entry of ["src", "database", "public", "composer.json", "composer.lock", "vendor"]) {
   cpSync(join(backend, entry), join(privateBackend, entry), { recursive: true });
 }
+mkdirSync(join(privateBackend, "bin"));
+for (const name of ["account.php", "backup.php", "historical-document.php", "membership-fees.php", "migrate.php",
+  "product-media.php", "reconcile.php", "staff-recovery-plan.php"]) {
+  cpSync(join(backend, "bin", name), join(privateBackend, "bin", name));
+}
 for (const [source, target] of [
-  ["docs/php-shared-hosting.md", "INSTALL.md"],
+  ["docs/CPANEL-DEPLOYMENT-STEP-BY-STEP.md", "INSTALL.md"],
+  ["docs/PRODUCTION-SECURITY-CHECKLIST.md", "PRODUCTION-SECURITY-CHECKLIST.md"],
+  ["docs/BACKUP-RESTORE-AND-UPDATES.md", "BACKUP-RESTORE-AND-UPDATES.md"],
+  ["docs/COMMON-HOSTING-ERRORS.md", "COMMON-HOSTING-ERRORS.md"],
   ["docs/php-security-hardening.md", "php-security-hardening.md"],
   ["backend/README.md", "backend.md"],
 ]) {
@@ -43,7 +53,8 @@ for (const [source, target] of [
 }
 
 const archive = join(outputParent, basename(release) + "-cpanel.zip");
-const paths = ["public_html", "gym-private", "INSTALL.md", "php-security-hardening.md", "backend.md"];
+const paths = ["public_html", "gym-private", "INSTALL.md", "PRODUCTION-SECURITY-CHECKLIST.md",
+  "BACKUP-RESTORE-AND-UPDATES.md", "COMMON-HOSTING-ERRORS.md", "php-security-hardening.md", "backend.md"];
 // Name the directories explicitly so .htaccess is included on every platform.
 const command = process.platform === "win32" ? "tar.exe" : "zip";
 const args = process.platform === "win32" ? ["-a", "-cf", archive] : ["-qr", archive];

@@ -1,11 +1,30 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { spawn, spawnSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout } from "node:timers/promises";
 import { test } from "node:test";
+
+test("operator commands fail without printing a database exception or configuration details", (t) => {
+  const directory = mkdtempSync(join(tmpdir(), "gym-cli-error-"));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const config = join(directory, "private-fixture.php");
+  writeFileSync(config, "<?php throw new RuntimeException('fixture-password-marker');");
+  for (const [command, args, stdin] of [
+    ["migrate", ["install"], ""],
+    ["account", ["create", "f9be51f2-a4a1-4653-8437-85f48a6485aa", "fixture@example.test", "admin"], "fixture-stdin-password\n"],
+  ]) {
+    const result = spawnSync("php", [`backend/bin/${command}.php`, ...args], {
+      input: stdin,
+      encoding: "utf8",
+      env: { ...process.env, GYM_CONFIG_FILE: config },
+    });
+    assert.equal(result.status, 1, command);
+    assert.equal(/Stack trace|fixture-password-marker|fixture-stdin-password/.test(result.stdout + result.stderr), false, command);
+  }
+});
 
 test("the PHP trust boundary rejects anonymous writes before opening a database connection", async (t) => {
   const listener = createServer();

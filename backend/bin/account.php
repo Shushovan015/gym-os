@@ -27,9 +27,9 @@ if (strlen($password) < 15 || strlen($password) > 72 || str_contains($password, 
 }
 $hash = password_hash($password, PASSWORD_BCRYPT);
 unset($password);
-$db = database(getenv('GYM_CONFIG_FILE') ?: null);
-$db->beginTransaction();
 try {
+    $db = database(getenv('GYM_CONFIG_FILE') ?: null);
+    $db->beginTransaction();
     if ($mode === 'create') {
         $db->prepare('INSERT INTO admin_accounts (id, email, role, password_hash) VALUES (?, ?, ?, ?)')
             ->execute([$id, $email, $role, $hash]);
@@ -43,7 +43,9 @@ try {
     audit($db, 'account.' . $mode, $id);
     $db->commit();
 } catch (Throwable $error) {
-    $db->rollBack();
+    if (isset($db) && $db->inTransaction()) {
+        $db->rollBack();
+    }
     fwrite(STDERR, "Account change failed. Verify the UUID, email and target database.\n");
     exit(1);
 }

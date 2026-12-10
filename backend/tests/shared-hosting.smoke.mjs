@@ -208,6 +208,60 @@ test("loads the Apache PHP package in Chromium with non-local network requests b
     })()`), "Demo member missing");
     await eventually(() => evaluate(`["Bhadra","Ashoj","Kartik","Mangsir"].every(month =>
       document.body.innerText.includes(month + " 2083 Membership Fee"))`), "Outstanding BS fee rows missing in Billing");
+    if (process.env.GYM_SMOKE_FRESH_WRITES === "1") {
+      const results = await evaluate(`(async () => {
+        const session = await fetch("/api/auth/session").then(r => r.json());
+        const data = await fetch("/api/members?search=Bhadra%20Billing%20Demo").then(r => r.json());
+        const member = data.members.find(m => m.member_id === "BS-2083-DEMO");
+        const ledger = await fetch("/api/members/fees?id=" + member.id).then(r => r.json());
+        const post = (url, body, extra) => fetch("/api/" + url, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "X-CSRF-Token": session.csrfToken, ...extra },
+          body: JSON.stringify(body)
+        });
+        const payment = { memberId: member.id, feeIds: [ledger.outstanding_fees[0].id],
+          amountMinor: 12500, paymentMethod: "cash" };
+        const key = {"Idempotency-Key": crypto.randomUUID()};
+        const first = await post("membership/payments", payment, key);
+        const retry = await post("membership/payments", payment, key);
+        const invoice = await first.json();
+        const receipt = await fetch("/api/invoices/receipt?id=" + invoice.invoice_id);
+        const attendance = await post("attendance/change", { memberId: member.id, date: "2026-08-28", action: "mark" });
+        const stock = await post("inventory/catalog/save", {
+          entity: "product", openingStock: "2.750",
+          fields: { title: "Fresh install fixture", category: "Fixture", sku: "CPANEL-FRESH",
+            inventory_enabled: true, low_stock_threshold: "3" }
+        });
+        const reports = await fetch("/api/admin/reports?start=2026-08-28&end=2026-08-28");
+        const canvas = document.createElement("canvas");
+        canvas.width = canvas.height = 32;
+        const image = await new Promise(resolve => canvas.toBlob(resolve, "image/png"));
+        const upload = (photo) => {
+          const form = new FormData();
+          form.append("memberId", member.id);
+          form.append("photo", photo, "fixture.png");
+          return fetch("/api/members/upload-photo", {
+            method: "POST", headers: { "X-CSRF-Token": session.csrfToken }, body: form
+          });
+        };
+        const invalidPhoto = await upload(new Blob(["invalid photo"], { type: "image/png" }));
+        const validPhoto = await upload(image);
+        const photo = (await validPhoto.json()).url;
+        const privatePhoto = photo ? await fetch(photo) : null;
+        const csrf = await post("members/save", {}, { "X-CSRF-Token": "invalid" });
+        const logout = await post("auth/logout", {});
+        const afterLogout = await fetch("/api/members");
+        const anonymousPhoto = photo ? await fetch(photo) : null;
+        return { first: first.status, retry: retry.status, sameInvoice: (await retry.json()).invoice_id === invoice.invoice_id,
+          receipt: receipt.status, attendance: attendance.status, stock: stock.status, reports: reports.status,
+          invalidPhoto: invalidPhoto.status, validPhoto: validPhoto.status, privatePhoto: privatePhoto?.status,
+          anonymousPhoto: anonymousPhoto?.status,
+          csrf: csrf.status, logout: logout.status, afterLogout: afterLogout.status };
+      })()`);
+      assert.deepEqual(results, { first: 201, retry: 200, sameInvoice: true, receipt: 200, attendance: 200,
+        stock: 201, reports: 200, invalidPhoto: 422, validPhoto: 201, privatePhoto: 200, anonymousPhoto: 401,
+        csrf: 403, logout: 200, afterLogout: 401 });
+    }
     assert.deepEqual(runtimeErrors, []);
     assert.ok(!outboundRequests.some((value) => /supabase/i.test(new URL(value).hostname)));
     return;

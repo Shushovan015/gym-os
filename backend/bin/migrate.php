@@ -14,7 +14,24 @@ if (!in_array($mode, ['install', 'apply', 'verify'], true)) {
     exit(2);
 }
 
+$migration = null;
+$connected = false;
+set_exception_handler(static function (Throwable $error) use (&$migration, &$connected): never {
+    if ($error instanceof PDOException) {
+        $code = (int) ($error->errorInfo[1] ?? $error->getCode());
+        $where = $migration === null ? '' : " while processing $migration";
+        $message = "Database operation failed$where (driver code $code). Check the private configuration, schema and migration grants.";
+    } elseif ($connected && $error instanceof RuntimeException) {
+        $message = $error->getMessage();
+    } else {
+        $message = 'Migration failed. Check the PHP CLI and private configuration.';
+    }
+    fwrite(STDERR, $message . PHP_EOL);
+    exit(1);
+});
+
 $db = database(getenv('GYM_CONFIG_FILE') ?: null);
+$connected = true;
 $lock = $db->query("SELECT GET_LOCK(CONCAT('gym-schema-', MD5(DATABASE())), 10)")->fetchColumn();
 if ((int) $lock !== 1) {
     throw new RuntimeException('Could not lock the schema.');
@@ -42,6 +59,7 @@ $lookup = $db->prepare('SELECT checksum FROM schema_migrations WHERE version = ?
 $record = $db->prepare('INSERT INTO schema_migrations (version, checksum) VALUES (?, ?)');
 foreach (glob(__DIR__ . '/../database/migrations/*.sql') as $path) {
     $version = basename($path);
+    $migration = $version;
     $sql = file_get_contents($path);
     if ($sql === false) {
         throw new RuntimeException('Could not read ' . $version);
@@ -66,6 +84,7 @@ foreach (glob(__DIR__ . '/../database/migrations/*.sql') as $path) {
     }
     $record->execute([$version, $checksum]);
 }
+$migration = null;
 $tables = GymSchema::TABLES;
 $engine = $db->prepare('SELECT ENGINE FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ?');
 foreach ($tables as $table) {
