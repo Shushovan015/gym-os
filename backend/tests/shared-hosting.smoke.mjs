@@ -284,11 +284,16 @@ test("loads the Apache PHP package in Chromium with non-local network requests b
     ["/studio/proshop", "ProShop Page Content"],
     ["/studio/contact", "Contact Page Content"],
     ["/studio/footer", "Footer Content"],
-  ]) await visit(path, heading);
+  ]) {
+    await visit(path, heading);
+    if (path === "/admin/settings") {
+      await eventually(() => apiResponses.get("/api/admin/backups") === 200,
+        "The Settings backup listing did not return a successful PHP response.");
+    }
+  }
   await send("Page.navigate", { url: origin + "/admin/home" });
   await eventually(() => evaluate('location.pathname === "/studio/home" && document.body?.innerText.includes("Home Content")'),
     "The historical Homepage editor link did not redirect to Studio.");
-  assert.equal(apiResponses.get("/api/admin/backups"), 200);
   assert.ok([...apiResponses].every(([, status]) => status < 500));
   assert.deepEqual(runtimeErrors, []);
   assert.ok(!outboundRequests.some((value) => /supabase/i.test(new URL(value).hostname)));
