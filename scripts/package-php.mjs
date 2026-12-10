@@ -2,7 +2,7 @@ import "./verify-php-bundle.mjs";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { basename, join } from "node:path";
+import { basename, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
@@ -67,10 +67,15 @@ if (!update) {
 
 const archive = join(outputParent, basename(release) + "-cpanel.zip");
 // Name the directories explicitly so .htaccess is included on every platform.
-const command = process.platform === "win32" ? "tar.exe" : "zip";
-const args = process.platform === "win32" ? ["-a", "-cf", archive] : ["-qr", archive];
+const windows = process.platform === "win32";
+// Use Windows' ZIP-capable bsdtar even when another tar is first on PATH.
+const command = windows ? join(process.env.SystemRoot ?? "C:\\Windows", "System32", "tar.exe") : "zip";
+const args = windows ? ["-a", "-cf", relative(release, archive)] : ["-qr", archive];
 const result = spawnSync(command, [...args, ...paths], { cwd: release, stdio: "inherit" });
-if (result.status !== 0) throw new Error("Could not create the cPanel ZIP.", { cause: result.error });
+if (result.status !== 0) {
+  const reason = result.error?.message ?? (result.signal ? `signal ${result.signal}` : `exit code ${result.status}`);
+  throw new Error(`Could not create the cPanel ZIP with ${command} (${reason}).`);
+}
 const checksum = createHash("sha256").update(readFileSync(archive)).digest("hex");
 writeFileSync(archive + ".sha256", `${checksum}  ${basename(archive)}\n`);
 console.log(release);
