@@ -1,6 +1,8 @@
 import "./verify-php-bundle.mjs";
-import { cpSync, existsSync, mkdirSync, mkdtempSync } from "node:fs";
-import { join } from "node:path";
+import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
@@ -8,6 +10,12 @@ const backend = join(root, "backend");
 const template = join(backend, "deploy", "shared-hosting");
 if (!existsSync(join(backend, "vendor", "autoload.php"))) {
   throw new Error("Install production Composer dependencies in backend before packaging.");
+}
+const manifest = JSON.parse(readFileSync(join(backend, "composer.lock"), "utf8"));
+const installed = JSON.parse(readFileSync(join(backend, "vendor", "composer", "installed.json"), "utf8"));
+const versions = (packages) => packages.map(({ name, version }) => `${name}@${version}`).sort().join("\n");
+if (versions(manifest.packages) !== versions(installed.packages)) {
+  throw new Error("Composer dependencies differ from the production lock. Run composer install --no-dev in backend.");
 }
 const outputParent = join(root, ".runtime");
 mkdirSync(outputParent, { recursive: true });
@@ -18,10 +26,30 @@ const privateRoot = join(release, "gym-private");
 cpSync(join(root, "dist"), publicRoot, { recursive: true });
 cpSync(join(template, "public"), publicRoot, { recursive: true });
 mkdirSync(privateRoot);
-cpSync(join(template, "config.example.php"), join(privateRoot, "config.example.php"));
+for (const name of ["config.example.php", "migration.example.php"]) {
+  cpSync(join(template, name), join(privateRoot, name));
+}
 const privateBackend = join(privateRoot, "backend");
 mkdirSync(privateBackend);
 for (const entry of ["src", "bin", "database", "public", "composer.json", "composer.lock", "vendor"]) {
   cpSync(join(backend, entry), join(privateBackend, entry), { recursive: true });
 }
+for (const [source, target] of [
+  ["docs/php-shared-hosting.md", "INSTALL.md"],
+  ["docs/php-security-hardening.md", "php-security-hardening.md"],
+  ["backend/README.md", "backend.md"],
+]) {
+  cpSync(join(root, source), join(release, target));
+}
+
+const archive = join(outputParent, basename(release) + "-cpanel.zip");
+const paths = ["public_html", "gym-private", "INSTALL.md", "php-security-hardening.md", "backend.md"];
+// Name the directories explicitly so .htaccess is included on every platform.
+const command = process.platform === "win32" ? "tar.exe" : "zip";
+const args = process.platform === "win32" ? ["-a", "-cf", archive] : ["-qr", archive];
+const result = spawnSync(command, [...args, ...paths], { cwd: release, stdio: "inherit" });
+if (result.status !== 0) throw new Error("Could not create the cPanel ZIP.", { cause: result.error });
+const checksum = createHash("sha256").update(readFileSync(archive)).digest("hex");
+writeFileSync(archive + ".sha256", `${checksum}  ${basename(archive)}\n`);
 console.log(release);
+console.log(archive);

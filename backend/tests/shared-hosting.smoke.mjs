@@ -135,6 +135,9 @@ test("loads the Apache PHP package in Chromium with non-local network requests b
     for (const path of ["/.env", "/.git/config", "/backup.sql", "/assets/unexpected.php"]) {
       assert.equal(await evaluate(`fetch(${JSON.stringify(path)}).then((response) => response.status)`), 403, path);
     }
+    for (const path of ["/.well-known/acme-challenge/missing", "/.well-known/pki-validation/missing"]) {
+      assert.equal(await evaluate(`fetch(${JSON.stringify(path)}).then((response) => response.status)`), 404, path);
+    }
     assert.equal(apiResponses.get("/api/public/footer"), 200);
   }
   await send("Page.navigate", { url: origin + "/admin/settings" });

@@ -6,9 +6,11 @@ RewriteEngine On
 # Permit certificate challenges, but deny other hidden paths.
 RewriteRule "(^|/)\.(?!well-known(?:/|$))" - [F,END]
 RewriteRule "\.(?:sql(?:\.gz)?|bak|old|orig|log|ini|zip|tar(?:\.gz)?|map|pem|key|env|phtml|phar)(?:/|$)" - [F,END,NC]
+# Route the REST API and keep certificate validation outside the SPA fallback.
 RewriteRule "^api(?:/.*)?$" api/index.php [END]
 RewriteRule "(^|/)(?:gym-private|backups?|private-storage)(?:/|$)" - [F,END,NC]
 RewriteRule "\.php(?:[./]|$)" - [F,END,NC]
+RewriteRule "^\.well-known/(?:acme-challenge|pki-validation)/" - [END]
 RewriteRule "^assets/" - [END]
 
 RewriteCond %{REQUEST_FILENAME} !-f
