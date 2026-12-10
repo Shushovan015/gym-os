@@ -9,6 +9,8 @@
     "build": "tsc -b && vite build",
     "build:php": "tsc -b && vite build --mode php",
     "package:php": "npm run build:php && node scripts/package-php.mjs",
+    "package:update": "npm run build:php && node scripts/package-php.mjs --update",
+    "package:update": "npm run build:php && node scripts/package-php.mjs --update",
     "setup:local": "node scripts/setup-local.mjs",
     "start:local": "node scripts/serve-local.mjs",
     "lint": "eslint .",

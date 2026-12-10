@@ -3,6 +3,9 @@
 React, TypeScript, and Vite frontend backed by Supabase (PostgreSQL, Auth,
 Storage, RLS, RPCs, and one Edge Function).
 
+For the PHP/MariaDB cPanel release, see the [fresh installation guide](docs/CPANEL-DEPLOYMENT-STEP-BY-STEP.md)
+and the [code-only update workflow](docs/CPANEL-UPDATES.md).
+
 ## Local Production Mode (daily gym use)
 
 Development and daily use are intentionally separate:

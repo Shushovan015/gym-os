@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 const root = fileURLToPath(new URL("../", import.meta.url));
 const backend = join(root, "backend");
 const template = join(backend, "deploy", "shared-hosting");
+const update = process.argv[2] === "--update";
 if (!existsSync(join(backend, "vendor", "autoload.php"))) {
   throw new Error("Install production Composer dependencies in backend before packaging.");
 }
@@ -21,15 +22,22 @@ const workDirectory = join(root, ".runtime");
 const outputParent = join(root, "releases");
 mkdirSync(workDirectory, { recursive: true });
 mkdirSync(outputParent, { recursive: true });
-const release = mkdtempSync(join(workDirectory, "aa-health-club-"));
+const release = mkdtempSync(join(workDirectory, update ? "aa-health-club-update-" : "aa-health-club-"));
 const publicRoot = join(release, "public_html");
 const privateRoot = join(release, "gym-private");
 
 cpSync(join(root, "dist"), publicRoot, { recursive: true });
-cpSync(join(template, "public"), publicRoot, { recursive: true });
+if (update) {
+  mkdirSync(join(publicRoot, "api"));
+  cpSync(join(template, "public", "api", "index.php"), join(publicRoot, "api", "index.php"));
+} else {
+  cpSync(join(template, "public"), publicRoot, { recursive: true });
+}
 mkdirSync(privateRoot);
-for (const name of ["config.example.php", "migration.example.php", "backup.sh", "backup.env.example"]) {
-  cpSync(join(template, name), join(privateRoot, name));
+if (!update) {
+  for (const name of ["config.example.php", "migration.example.php", "backup.sh", "backup.env.example"]) {
+    cpSync(join(template, name), join(privateRoot, name));
+  }
 }
 const privateBackend = join(privateRoot, "backend");
 mkdirSync(privateBackend);
@@ -41,20 +49,23 @@ for (const name of ["account.php", "backup.php", "historical-document.php", "mem
   "product-media.php", "reconcile.php", "staff-recovery-plan.php"]) {
   cpSync(join(backend, "bin", name), join(privateBackend, "bin", name));
 }
-for (const [source, target] of [
+const guides = [
   ["docs/CPANEL-DEPLOYMENT-STEP-BY-STEP.md", "INSTALL.md"],
   ["docs/PRODUCTION-SECURITY-CHECKLIST.md", "PRODUCTION-SECURITY-CHECKLIST.md"],
   ["docs/BACKUP-RESTORE-AND-UPDATES.md", "BACKUP-RESTORE-AND-UPDATES.md"],
   ["docs/COMMON-HOSTING-ERRORS.md", "COMMON-HOSTING-ERRORS.md"],
   ["docs/php-security-hardening.md", "php-security-hardening.md"],
   ["backend/README.md", "backend.md"],
-]) {
-  cpSync(join(root, source), join(release, target));
+];
+const paths = ["public_html", "gym-private"];
+if (!update) {
+  for (const [source, target] of guides) {
+    cpSync(join(root, source), join(release, target));
+    paths.push(target);
+  }
 }
 
 const archive = join(outputParent, basename(release) + "-cpanel.zip");
-const paths = ["public_html", "gym-private", "INSTALL.md", "PRODUCTION-SECURITY-CHECKLIST.md",
-  "BACKUP-RESTORE-AND-UPDATES.md", "COMMON-HOSTING-ERRORS.md", "php-security-hardening.md", "backend.md"];
 // Name the directories explicitly so .htaccess is included on every platform.
 const command = process.platform === "win32" ? "tar.exe" : "zip";
 const args = process.platform === "win32" ? ["-a", "-cf", archive] : ["-qr", archive];
