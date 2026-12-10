@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 1,
+  "application": "A&A Health Club",
+  "verifiedOn": "2026-12-10",
+  "branch": "migration/php-mariadb",
+  "releaseTag": "cpanel-release-2026-12-10",
+  "deploymentSourceCommit": "3fce6f6222e7cf9fa7e9a50e2ae7a94e57cda591",
+  "securityCheckpoint": "d201794",
+  "verificationSourceCommit": "783f5ad76890eacbccf6425fe8b50ee1a41d55b1",
+  "deploymentArchive": {
+    "filename": "aa-health-club-bA86nh-cpanel.zip",
+    "sha256": "159cf9bb435c8c301441daff643d8275bcc2807800b40c0189ed1bcfa7a856e3",
+    "entries": 237,
+    "schemaThrough": "027_bs_membership_fees.sql",
+    "verification": "Extracted and installed the exact ZIP. Rebuilt after the browser test change and compared the uncompressed bytes of all 237 entries. Retained the original tested ZIP and its checksum."
+  },
+  "phpSourceArchive": {
+    "filename": "aa-health-club-php-source.zip",
+    "sha256": "38c19a4911dbed28ab835351693b9f3592099ea02fdde61e0d4368a2b07ac8b6",
+    "contents": "PHP-target application sources, frontend and backend lockfiles, scripts, tests and deployment guides from the verification commit. The Git repository retains history and the legacy environment."
+  },
+  "testResults": {
+    "php82Web": "PHP 8.2.17 cgi-fcgi behind a local HTTPS launcher with a self-signed certificate. Both Chromium smoke tests passed against an exact extraction and a new disposable MariaDB database. Covered fresh admin sign-in, public and Studio pages, Bhadra through Mangsir fees, partial payment and same-invoice retry, receipts, attendance, stock, reports, private image upload and access, CSRF, and logout.",
+    "apacheRouting": "The earlier exact release test used Apache 2.4.52 with PHP 8.1 and covered SPA and API routing, sensitive-file denials and missing certificate challenge paths. The PHP 8.2 run used a CGI launcher, so Apache/cPanel handler integration still needs staging verification.",
+    "frontend": "225 tests passed across 34 files. PHP-mode build and bundle scan passed.",
+    "mariadb": "Six PHP 8.2 and MariaDB 10.6.23 integration tests passed. Fresh install and schema verify passed. The non-empty installer refusal, restricted user DDL denial, and BS schedule scenarios passed.",
+    "security": "Four targeted security and helper tests passed again during this handoff. The sprint's npm and Composer production scans reported no advisories.",
+    "recovery": "The packaged backup wrapper created and checked an AES-encrypted archive. Restored 47 tables and one uploaded photo into a separate disposable database and reconciled with no differences. Two scheduler repeats generated no duplicate fees."
+  },
+  "guidesInSourceArchive": [
+    "docs/CPANEL-DEPLOYMENT-STEP-BY-STEP.md",
+    "docs/PRODUCTION-SECURITY-CHECKLIST.md",
+    "docs/BACKUP-RESTORE-AND-UPDATES.md",
+    "docs/COMMON-HOSTING-ERRORS.md",
+    "docs/FINAL-DEPLOYMENT-READINESS.md"
+  ],
+  "remainingHostingChecks": [
+    "Confirm NepalCloud account access, separate protected staging document root, Terminal or SSH, cron, private storage, PHP 8.2+ web and CLI handlers, required extensions and codecs, and MariaDB version and grants.",
+    "Verify the supplied .htaccess under the actual web server, trusted HTTPS signaling, certificate issuance and renewal, redirects, file permissions, WAF behavior, resource quotas and private logging.",
+    "Verify SMTP delivery over TLS, observe scheduled billing and backup jobs, and rehearse encrypted restore and DNS cutover on the purchased account before handling real member data."
+  ]
+}

@@ -1,5 +1,5 @@
 # Local cPanel release artifacts
 
-Open [the release report](../docs/FINAL-DEPLOYMENT-READINESS.md) for the final archive filename, checksum and source tag.
+Open [the release manifest](RELEASE-MANIFEST.json) for the deployment and source archive filenames, checksums, commits and final verification. The [release report](../docs/FINAL-DEPLOYMENT-READINESS.md) provides the installation rehearsal and test commands.
 
-The ZIP and SHA-256 file live in this folder on the build machine. Keep offline copies of both files and the tagged Git source. In a new clone, install locked dependencies and run `npm run package:php` to recreate an equivalent release. Archive names and ZIP timestamps can differ on rebuild.
+Copy both ZIPs, both SHA-256 files and the manifest to independent storage. The deployment ZIP contains the installation and operator guides. The PHP source ZIP includes buildable application source, lockfiles, tests and the repository guides. Keep the Git repository as well if you need its history. In a new clone or extracted source snapshot, install locked dependencies and run `npm run package:php` to recreate an equivalent deployment release. Archive names and timestamps can differ on rebuild.
