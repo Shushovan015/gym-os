@@ -16,29 +16,36 @@ permissions:
 
 jobs:
   build:
-    if: github.event.repository.private
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
           cache: npm
+
       - run: sudo apt-get update && sudo apt-get install -y php-cli php-zip composer zip
+
       - run: npm ci
+
       - run: npm test
+
       - run: node --test backend/tests/security-boundary.test.mjs
+
       - run: composer install --working-dir=backend --no-dev --prefer-dist --optimize-autoloader --no-interaction
+
       - run: npm run package:update
+
       - uses: actions/upload-artifact@v4
         with:
           name: cpanel-update-${{ github.sha }}
           path: releases/*-cpanel.zip*
           if-no-files-found: error
 
-    staging-inbox:
+  staging-inbox:
     if: github.event_name == 'push' || inputs.upload_staging
     needs: build
     environment: cpanel-staging
@@ -48,6 +55,7 @@ jobs:
         with:
           name: cpanel-update-${{ github.sha }}
           path: update
+
       - name: Transfer to the staging inbox
         shell: bash
         env:
