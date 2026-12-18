@@ -1,6 +1,9 @@
 name: Prepare cPanel update
 
 on:
+  push:
+    branches:
+      - migration/php-mariadb
   workflow_dispatch:
     inputs:
       upload_staging:
@@ -35,8 +38,8 @@ jobs:
           path: releases/*-cpanel.zip*
           if-no-files-found: error
 
-  staging-inbox:
-    if: inputs.upload_staging
+    staging-inbox:
+    if: github.event_name == 'push' || inputs.upload_staging
     needs: build
     environment: cpanel-staging
     runs-on: ubuntu-24.04

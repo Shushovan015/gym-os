@@ -1,0 +1,1 @@
+import{r as t}from"./index-BmU3Fijz.js";function s(e){const r=t.useRef(0);return t.useLayoutEffect(()=>(r.current+=1,()=>{r.current+=1}),[e]),()=>{const u=++r.current;return()=>u===r.current}}export{s as u};

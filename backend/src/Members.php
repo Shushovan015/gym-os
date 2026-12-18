@@ -6,7 +6,7 @@ require_once __DIR__ . '/ApiInput.php';
 final class Members
 {
     private const PROFILE_FIELDS = [
-        'member_id', 'full_name', 'phone', 'email', 'address', 'notes', 'membership_type',
+        'member_id', 'key_no', 'full_name', 'phone', 'email', 'address', 'notes', 'membership_type',
         'membership_status', 'start_date', 'end_date', 'last_visit_date', 'payment_due_date',
     ];
 
@@ -225,7 +225,23 @@ final class Members
 
     private function saveLocked(?int $id, array $profile, ?array $current, string $actor, bool $activateNew = true): array
     {
+        if (array_key_exists('key_no', $profile)) {
+            $keyNo = $profile['key_no'];
+            if ($keyNo !== null && (!is_int($keyNo) || $keyNo < 1 || $keyNo > 99)) {
+                return [422, ['error' => 'Key number must be an integer from 1 to 99.']];
+            }
+            if ($keyNo !== null) {
+                $check = $this->db->prepare('SELECT 1 FROM members WHERE key_no = ? AND id <> ? LIMIT 1');
+                $check->execute([$keyNo, $id ?? 0]);
+                if ($check->fetchColumn() !== false) {
+                    return [409, ['error' => 'That key number is already assigned to another member.']];
+                }
+            }
+        }
         foreach ($profile as $field => &$value) {
+            if ($field === 'key_no') {
+                continue;
+            }
             $nullable = in_array($field, ['email', 'notes', 'address', 'start_date', 'end_date', 'last_visit_date', 'payment_due_date'], true);
             if ($value === null && $nullable) {
                 continue;

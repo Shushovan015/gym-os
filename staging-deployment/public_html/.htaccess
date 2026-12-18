@@ -1,0 +1,26 @@
+Options -Indexes
+DirectoryIndex index.html
+LimitRequestBody 8388608
+RewriteEngine On
+
+# Permit certificate challenges, but deny other hidden paths.
+RewriteRule "(^|/)\.(?!well-known(?:/|$))" - [F,END]
+RewriteRule "\.(?:sql(?:\.gz)?|bak|old|orig|log|ini|zip|tar(?:\.gz)?|map|pem|key|env|phtml|phar)(?:/|$)" - [F,END,NC]
+# Route the REST API and keep certificate validation outside the SPA fallback.
+RewriteRule "^api(?:/.*)?$" api/index.php [END]
+RewriteRule "(^|/)(?:gym-private|backups?|private-storage)(?:/|$)" - [F,END,NC]
+RewriteRule "\.php(?:[./]|$)" - [F,END,NC]
+RewriteRule "^\.well-known/(?:acme-challenge|pki-validation)/" - [END]
+RewriteRule "^assets/" - [END]
+
+RewriteCond %{REQUEST_FILENAME} !-f
+RewriteCond %{REQUEST_FILENAME} !-d
+RewriteRule "^" index.html [END]
+
+<IfModule mod_headers.c>
+    Header always set X-Content-Type-Options "nosniff"
+    Header always set X-Frame-Options "DENY"
+    Header always set Strict-Transport-Security "max-age=31536000" "expr=%{HTTPS} == 'on'"
+    Header always set Referrer-Policy "strict-origin-when-cross-origin"
+    Header always set Content-Security-Policy "script-src 'self'; form-action 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'" "expr=%{REQUEST_URI} !~ m#^/api(?:/|$)#"
+</IfModule>

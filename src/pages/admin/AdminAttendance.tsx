@@ -328,6 +328,34 @@ export default function AdminAttendance() {
     setActiveCell("");
   };
 
+  const saveKeyNo = async (member: MemberRow, rawValue: string) => {
+    const keyNo = rawValue === "" ? null : Number(rawValue);
+    if (keyNo !== null && (!Number.isInteger(keyNo) || keyNo < 1 || keyNo > 99)) {
+      setMessage("Key number must be between 1 and 99.");
+      return;
+    }
+    if (keyNo !== null && members.some((item) => item.id !== member.id && item.key_no === keyNo)) {
+      setMessage(`Key number ${keyNo} is already assigned to a member.`);
+      return;
+    }
+    setActiveCell(`key:${member.id}`);
+    try {
+      if (usePhpApi) {
+        await phpPost("/members/save", { id: member.id, key_no: keyNo });
+      } else {
+        const { error } = await supabase.from("members").update({ key_no: keyNo }).eq("id", member.id);
+        if (error) throw error;
+      }
+      setMembers((current) => current.map((item) => item.id === member.id ? { ...item, key_no: keyNo } : item));
+      setMessage(keyNo === null ? `${member.full_name}'s key number was cleared.` : `${member.full_name}'s key number was saved.`);
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Could not save key number.");
+      setRefresh((value) => value + 1);
+    } finally {
+      setActiveCell("");
+    }
+  };
+
   const restoreAttendance = async (record: AttendanceRow) => {
     if (usePhpApi) {
       setActiveCell(cellKey(record.member_ref, record.attendance_date));
@@ -536,6 +564,7 @@ export default function AdminAttendance() {
                       <th className="sticky left-0 top-0 z-20 min-w-[240px] rounded-lg bg-slate-900 px-3 py-3 text-left text-xs uppercase tracking-[0.12em] text-slate-500">
                         Member
                       </th>
+                      <th className="sticky left-[240px] top-0 z-20 min-w-[100px] rounded-lg bg-slate-900 px-2 py-3 text-center text-xs uppercase tracking-[0.12em] text-slate-500">Key no.</th>
                       {visibleDays.map((day) => {
                         const holiday = holidayByDate.get(day.adDate);
                         const unavailable = day.isClosingDay || (settings.attendance_holiday_lock && Boolean(holiday));
@@ -563,6 +592,9 @@ export default function AdminAttendance() {
                             <div className="font-semibold text-white">{member.full_name}</div>
                             <div className="text-xs text-slate-500">{member.member_id} | {member.phone}</div>
                           </button>
+                        </td>
+                        <td className="sticky left-[240px] z-10 rounded-lg bg-slate-950 px-2 py-2 text-center">
+                          <AdminInput aria-label={`Key number for ${member.full_name}`} type="number" min={1} max={99} step={1} defaultValue={member.key_no ?? ""} disabled={activeCell === `key:${member.id}`} onChange={(event) => { if (Number(event.currentTarget.value) > 99) event.currentTarget.value = "99"; }} onBlur={(event) => { if (event.target.value !== String(member.key_no ?? "")) void saveKeyNo(member, event.target.value); }} onKeyDown={(event) => { if (event.key === "Enter") event.currentTarget.blur(); }} className="w-16 px-1 text-center" />
                         </td>
                         {visibleDays.map((day) => {
                           const holiday = holidayByDate.get(day.adDate);
@@ -612,6 +644,10 @@ export default function AdminAttendance() {
                   <AdminBadge tone="neutral">{member.membership_status}</AdminBadge>
                 </div>
                 <div className="mt-3 grid grid-cols-2 gap-2">
+                  <label className="col-span-2 flex items-center justify-between rounded-lg bg-slate-900 px-3 py-2 text-xs text-slate-400">
+                    Key no.
+                    <AdminInput aria-label={`Key number for ${member.full_name}`} type="number" min={1} max={99} step={1} defaultValue={member.key_no ?? ""} disabled={activeCell === `key:${member.id}`} onChange={(event) => { if (Number(event.currentTarget.value) > 99) event.currentTarget.value = "99"; }} onBlur={(event) => { if (event.target.value !== String(member.key_no ?? "")) void saveKeyNo(member, event.target.value); }} onKeyDown={(event) => { if (event.key === "Enter") event.currentTarget.blur(); }} className="w-20 px-1 text-center" />
+                  </label>
                   {visibleDays.map((day) => {
                     const holiday = holidayByDate.get(day.adDate);
                     const unavailable = day.isClosingDay || (settings.attendance_holiday_lock && Boolean(holiday));

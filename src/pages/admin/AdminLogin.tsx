@@ -1,7 +1,7 @@
 import { useCallback, useState } from "react";
 import type { FormEvent } from "react";
 import { useNavigate } from "react-router-dom";
-import { LockKeyhole, ShieldCheck } from "lucide-react";
+import { Eye, EyeOff, LockKeyhole, ShieldCheck } from "lucide-react";
 import { supabase } from "@src/Client/supabase";
 import { PhpApiError, phpSignIn, usePhpApi } from "@src/Client/phpApi";
 import { AdminButton, AdminCard, AdminField, AdminInput, AdminNotice } from "@src/components/admin/AdminUI";
@@ -12,6 +12,7 @@ export default function AdminLogin() {
   const navigate = useNavigate();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [loginSucceeded, setLoginSucceeded] = useState(false);
@@ -87,13 +88,25 @@ export default function AdminLogin() {
                 <AdminInput type="email" value={email} onChange={(event) => setEmail(event.target.value)} autoComplete="email" required />
               </AdminField>
               <AdminField label="Password">
-                <AdminInput
-                  type="password"
-                  value={password}
-                  onChange={(event) => setPassword(event.target.value)}
-                  autoComplete="current-password"
-                  required
-                />
+                <div className="relative">
+                  <AdminInput
+                    type={showPassword ? "text" : "password"}
+                    value={password}
+                    onChange={(event) => setPassword(event.target.value)}
+                    autoComplete="current-password"
+                    required
+                    className="pr-11"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword((visible) => !visible)}
+                    aria-label={showPassword ? "Hide password" : "Show password"}
+                    aria-pressed={showPassword}
+                    className="absolute inset-y-0 right-0 inline-flex w-11 items-center justify-center text-slate-400 transition hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-amber-300"
+                  >
+                    {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                  </button>
+                </div>
               </AdminField>
               <AdminButton type="submit" variant="primary" className="w-full" disabled={submitting}>
                 {submitting ? "Signing in..." : "Sign in"}

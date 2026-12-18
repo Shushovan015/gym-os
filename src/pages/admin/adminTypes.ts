@@ -8,6 +8,7 @@ export type DateDisplayPreference = "bs" | "ad" | "both";
 export type MemberRow = {
   id: number;
   member_id: string;
+  key_no?: number | null;
   full_name: string;
   email: string | null;
   phone: string;
@@ -68,7 +69,7 @@ export type MemberMembershipFeeStatus = {
   summary: MembershipFeeSummary;
 };
 
-export type MemberForm = Omit<MemberRow, "id" | "created_at" | "updated_at" | "deleted_at" | "membership_fee_summary" | "is_active" | "activated_at" | "deactivated_at">;
+export type MemberForm = Omit<MemberRow, "id" | "created_at" | "updated_at" | "deleted_at" | "membership_fee_summary" | "is_active" | "activated_at" | "deactivated_at" | "key_no">;
 
 export type MemberStatusHistoryRow = {
   id: number;

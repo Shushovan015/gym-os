@@ -1,0 +1,1 @@
+function e(t,n="NPR",r=2){return new Intl.NumberFormat("en-NP",{style:"currency",currency:n,minimumFractionDigits:r}).format(t/10**r)}function u(t,n=2){const r=Number(t);return!Number.isFinite(r)||r<0?null:Math.round(r*10**n)}function o(t,n=2){return(t/10**n).toFixed(n)}export{u as a,e as f,o as m};
