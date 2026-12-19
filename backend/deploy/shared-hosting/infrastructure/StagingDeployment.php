@@ -277,6 +277,15 @@ final class StagingDeployment
             }
             self::extractUpdate($stableZip, $digest, $workspace);
             $candidate = $workspace . '/gym-private/backend';
+            foreach (['DeploymentGate.php', 'DeploymentAuthenticator.php', 'StagingDeployment.php', 'DeploymentRequestRouter.php'] as $required) {
+                $infrastructure = $workspace . '/gym-private/deployment/' . $required;
+                $installedInfrastructure = $this->private . '/deployment/' . $required;
+                if (!is_file($infrastructure) || is_link($infrastructure)
+                    || !is_file($installedInfrastructure) || is_link($installedInfrastructure)
+                    || !hash_equals((string) hash_file('sha256', $installedInfrastructure), (string) hash_file('sha256', $infrastructure))) {
+                    throw new RuntimeException('Package deployment infrastructure is missing or differs from the installed bootstrap.');
+                }
+            }
             foreach (['vendor/autoload.php', 'src/database.php', 'src/GymSchema.php', 'src/MigrationRunner.php', 'bin/migrate.php', 'public/index.php'] as $required) {
                 if (!is_file($candidate . '/' . $required) || is_link($candidate . '/' . $required)) throw new RuntimeException('Package is missing a required backend file.');
             }
@@ -325,8 +334,9 @@ final class StagingDeployment
                 }
                 if ($directory) continue;
                 $public = preg_match('~^public_html/(?:index\.html|api/index\.php|vite\.svg|members-import-template\.csv|assets/[\w.-]+-[\w-]{8}\.(?:js|css|jpg|jpeg|png|webp|svg|woff2))$~iD', $path) === 1;
-                $backend = preg_match('~^gym-private/backend/(?:composer\.(?:json|lock)|(?:src|bin)/[\w.-]+|public/index\.php|database/migrations/\d{3}_[\w-]+\.sql|vendor/.+)$~D', $path) === 1
-                    && !preg_match('~(?:^|/)\.(?:env(?:\.|$)|git(?:/|$))|(?:^|/)(?:config|migration)\.php$~i', $path);
+                $backend = (preg_match('~^gym-private/backend/(?:composer\.(?:json|lock)|(?:src|bin)/[\w.-]+|public/index\.php|database/migrations/\d{3}_[\w-]+\.sql|vendor/.+)$~D', $path)
+                        && !preg_match('~(?:^|/)\.(?:env(?:\.|$)|git(?:/|$))|(?:^|/)(?:config|migration)\.php$~i', $path))
+                    || preg_match('~^gym-private/deployment/(?:DeploymentGate|DeploymentAuthenticator|StagingDeployment|DeploymentRequestRouter)\.php$~D', $path) === 1;
                 $total += (int) $entry['size'];
                 if ((!$public && !$backend) || $total > self::MAX_EXTRACTED_BYTES || $entry['size'] < 0) {
                     throw new RuntimeException('Unexpected file or expanded ZIP size.');
@@ -446,8 +456,9 @@ final class StagingDeployment
             $backupPath = ($this->backupOverride)($this->private);
             $verified = ['createdAt' => gmdate(DATE_ATOM)];
         } else {
-            require_once __DIR__ . '/GymSchema.php';
-            require_once __DIR__ . '/GymBackup.php';
+            require_once $this->private . '/backend/src/database.php';
+            require_once $this->private . '/backend/src/GymSchema.php';
+            require_once $this->private . '/backend/src/GymBackup.php';
             $password = getenv('GYM_BACKUP_PASSWORD') ?: '';
             self::assertStagingDatabaseDsn(getenv('GYM_DB_DSN') ?: null);
             $db = database();
@@ -488,9 +499,9 @@ final class StagingDeployment
         if ($this->migrationOverride !== null) {
             ($this->migrationOverride)($this->private, $this->workspace($state));
         } else {
-            require_once __DIR__ . '/database.php';
-            require_once __DIR__ . '/GymSchema.php';
-            require_once __DIR__ . '/MigrationRunner.php';
+            require_once $this->private . '/backend/src/database.php';
+            require_once $this->private . '/backend/src/GymSchema.php';
+            require_once $this->private . '/backend/src/MigrationRunner.php';
             $runtime = require $this->private . '/config.php';
             $configPath = $this->private . '/migration.php';
             if (!is_file($configPath)) throw new RuntimeException('Private migration configuration is missing.');
@@ -606,7 +617,9 @@ final class StagingDeployment
         $state['stage'] = 'healthchecking';
         $this->saveState($state);
         foreach ([$this->web . '/index.html', $this->web . '/api/index.php', $this->web . '/assets',
-            $this->private . '/backend/public/index.php', $this->private . '/backend/src/MigrationRunner.php'] as $path) {
+            $this->private . '/backend/public/index.php', $this->private . '/backend/src/MigrationRunner.php',
+            $this->private . '/deployment/DeploymentGate.php', $this->private . '/deployment/DeploymentAuthenticator.php',
+            $this->private . '/deployment/DeploymentRequestRouter.php'] as $path) {
             if (!file_exists($path) || is_link($path)) throw new RuntimeException('Required application health path is unavailable.');
         }
         $apiSource = file_get_contents($this->private . '/backend/public/index.php');
@@ -617,9 +630,9 @@ final class StagingDeployment
         if ($this->migrationOverride !== null) {
             ($this->migrationOverride)($this->private, $this->private . '/backend', 'verify');
         } else {
-            require_once __DIR__ . '/database.php';
-            require_once __DIR__ . '/GymSchema.php';
-            require_once __DIR__ . '/MigrationRunner.php';
+            require_once $this->private . '/backend/src/database.php';
+            require_once $this->private . '/backend/src/GymSchema.php';
+            require_once $this->private . '/backend/src/MigrationRunner.php';
             $runtime = require $this->private . '/config.php';
             if (!is_array($runtime)) throw new RuntimeException('Staging database configuration is invalid.');
             self::assertStagingDatabaseDsn($runtime['GYM_DB_DSN'] ?? null);
@@ -713,8 +726,9 @@ final class StagingDeployment
             throw new RuntimeException('Verified staging backup digest changed.');
         }
         if ($this->backupOverride !== null) return;
-        require_once __DIR__ . '/GymSchema.php';
-        require_once __DIR__ . '/GymBackup.php';
+        require_once $this->private . '/backend/src/database.php';
+        require_once $this->private . '/backend/src/GymSchema.php';
+        require_once $this->private . '/backend/src/GymBackup.php';
         self::assertStagingDatabaseDsn(getenv('GYM_DB_DSN') ?: null);
         $db = database();
         self::assertConnectedStagingDatabase($db);
@@ -746,47 +760,5 @@ final class StagingDeployment
             if (is_file($temporary)) unlink($temporary);
             throw new RuntimeException('Atomic deployment file update failed.');
         }
-    }
-}
-
-final class DeploymentAuthenticator
-{
-    public static function signature(string $timestamp, string $requestId, string $body, string $key,
-        string $method = 'POST', string $path = '/api/deploy'): string
-    {
-        if (!self::allowed($method, $path)) throw new InvalidArgumentException('Unsupported signed deployment route.');
-        return hash_hmac('sha256', $method . "\n" . $path . "\n" . $timestamp . "\n" . $requestId . "\n" . hash('sha256', $body), $key);
-    }
-
-    public static function verifyAndConsume(string $timestamp, string $requestId, string $signature, string $body,
-        string $key, string $nonceDirectory, int $now, string $method = 'POST', string $path = '/api/deploy'): bool
-    {
-        if (!self::allowed($method, $path) || strlen($key) < 32 || !preg_match('/^[0-9]{10,12}$/D', $timestamp)
-            || abs($now - (int) $timestamp) > 300
-            || !preg_match('/^[a-f0-9]{32}$/D', $requestId)
-            || !preg_match('/^[a-f0-9]{64}$/D', $signature)) return false;
-        $expected = self::signature($timestamp, $requestId, $body, $key, $method, $path);
-        if (!hash_equals($expected, $signature)) return false;
-        if (is_link($nonceDirectory)) return false;
-        if (!is_dir($nonceDirectory) && !@mkdir($nonceDirectory, 0700, true) && !is_dir($nonceDirectory)) return false;
-        $file = $nonceDirectory . '/' . $requestId;
-        $handle = @fopen($file, 'x');
-        if (!is_resource($handle)) return false;
-        $written = fwrite($handle, $timestamp . "\n");
-        fclose($handle);
-        chmod($file, 0600);
-        if ($written === false) return false;
-        foreach (glob($nonceDirectory . '/*') ?: [] as $old) {
-            if (preg_match('/^[a-f0-9]{32}$/D', basename($old)) && !is_link($old)
-                && is_file($old) && filemtime($old) < $now - 86400) unlink($old);
-        }
-        return true;
-    }
-
-    private static function allowed(string $method, string $path): bool
-    {
-        return ($method === 'POST' && $path === '/api/deploy')
-            || ($method === 'GET' && $path === '/')
-            || ($method === 'GET' && in_array($path, ['/api/auth/session', '/api/members'], true));
     }
 }

@@ -1,9 +1,10 @@
 <?php
 declare(strict_types=1);
 
-require __DIR__ . '/../src/DeploymentGate.php';
+require __DIR__ . '/../deploy/shared-hosting/infrastructure/DeploymentGate.php';
 require __DIR__ . '/../src/GymSchema.php';
-require __DIR__ . '/../src/StagingDeployment.php';
+require __DIR__ . '/../deploy/shared-hosting/infrastructure/DeploymentAuthenticator.php';
+require __DIR__ . '/../deploy/shared-hosting/infrastructure/StagingDeployment.php';
 require __DIR__ . '/../src/MigrationRunner.php';
 
 function check(bool $condition, string $message): void
@@ -35,6 +36,11 @@ $private = $root . '/gym-private';
 $web = $root . '/public_html';
 $backupDirectory = $private . '/backups';
 mkdir($private . '/backend/database/migrations', 0700, true);
+mkdir($private . '/deployment', 0700, true);
+foreach (['DeploymentGate.php', 'DeploymentAuthenticator.php', 'StagingDeployment.php', 'DeploymentRequestRouter.php'] as $infrastructureFile) {
+    copy(__DIR__ . '/../deploy/shared-hosting/infrastructure/' . $infrastructureFile,
+        $private . '/deployment/' . $infrastructureFile);
+}
 mkdir($private . '/inbox', 0700, true);
 mkdir($backupDirectory, 0700, true);
 mkdir($web . '/assets', 0700, true);
@@ -110,6 +116,10 @@ try {
         $zip = new ZipArchive();
         check($zip->open($archivePath, ZipArchive::CREATE | ZipArchive::OVERWRITE) === true, 'could not create fixture ZIP');
         foreach ([
+            'gym-private/deployment/DeploymentGate.php' => (string) file_get_contents(__DIR__ . '/../deploy/shared-hosting/infrastructure/DeploymentGate.php'),
+            'gym-private/deployment/DeploymentAuthenticator.php' => (string) file_get_contents(__DIR__ . '/../deploy/shared-hosting/infrastructure/DeploymentAuthenticator.php'),
+            'gym-private/deployment/StagingDeployment.php' => (string) file_get_contents(__DIR__ . '/../deploy/shared-hosting/infrastructure/StagingDeployment.php'),
+            'gym-private/deployment/DeploymentRequestRouter.php' => (string) file_get_contents(__DIR__ . '/../deploy/shared-hosting/infrastructure/DeploymentRequestRouter.php'),
             'gym-private/backend/vendor/autoload.php' => '<?php',
             'gym-private/backend/src/database.php' => '<?php',
             'gym-private/backend/src/GymSchema.php' => "<?php final class GymSchema { public const TABLES = ['fixture']; }",
@@ -167,6 +177,11 @@ try {
             if ($failMigration) throw new RuntimeException('fixture migration failure');
         };
         $deployment = new StagingDeployment($private, $web, $backup, $migrate);
+        $unauthenticated = $deployment->handle('{}', [
+            'timestamp' => (string) time(), 'request-id' => bin2hex(random_bytes(16)), 'signature' => str_repeat('0', 64),
+        ]);
+        check($unauthenticated[0] === 401 && !is_file($private . '/updates/deployment.json'),
+            'unauthenticated deployment request reached state-changing logic');
         $badName = request($deployment, ['action' => 'prepare', 'archive' => '../' . $archiveName, 'sha256' => $digest]);
         check($badName[0] !== 200 && !is_file($private . '/updates/maintenance'), 'invalid archive name reached maintenance');
         check(request($deployment, ['action' => 'prepare', 'archive' => $archiveName, 'sha256' => $digest,

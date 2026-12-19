@@ -39,6 +39,7 @@ if (!update) {
     cpSync(join(template, name), join(privateRoot, name));
   }
 }
+cpSync(join(template, "infrastructure"), join(privateRoot, "deployment"), { recursive: true });
 const privateBackend = join(privateRoot, "backend");
 mkdirSync(privateBackend);
 for (const entry of ["src", "database", "public", "composer.json", "composer.lock", "vendor"]) {

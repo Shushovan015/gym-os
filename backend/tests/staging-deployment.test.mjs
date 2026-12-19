@@ -9,7 +9,7 @@ test("GitHub Actions and PHP produce the same HMAC-SHA256 signature", () => {
   const body = '{"action":"hold"}';
   const key = "K".repeat(64);
   const nodeSignature = signStagingDeployRequest(timestamp, requestId, body, key);
-  const php = spawnSync("php", ["-r", `require 'backend/src/StagingDeployment.php'; echo DeploymentAuthenticator::signature('${timestamp}', '${requestId}', '${body}', '${key}');`], { encoding: "utf8" });
+  const php = spawnSync("php", ["-r", `require 'backend/deploy/shared-hosting/infrastructure/DeploymentAuthenticator.php'; echo DeploymentAuthenticator::signature('${timestamp}', '${requestId}', '${body}', '${key}');`], { encoding: "utf8" });
   assert.equal(php.status, 0, php.stderr);
   assert.equal(nodeSignature, php.stdout);
   const cli = spawnSync("node", ["scripts/staging-deploy-signature.mjs", timestamp, requestId, "POST", "/api/deploy", body], {
@@ -18,11 +18,11 @@ test("GitHub Actions and PHP produce the same HMAC-SHA256 signature", () => {
   assert.equal(cli.status, 0, cli.stderr);
   assert.equal(cli.stdout, nodeSignature);
   const probeSignature = signStagingDeployRequest(timestamp, requestId, "", key, "GET", "/api/auth/session");
-  const phpProbe = spawnSync("php", ["-r", `require 'backend/src/StagingDeployment.php'; echo DeploymentAuthenticator::signature('${timestamp}', '${requestId}', '', '${key}', 'GET', '/api/auth/session');`], { encoding: "utf8" });
+  const phpProbe = spawnSync("php", ["-r", `require 'backend/deploy/shared-hosting/infrastructure/DeploymentAuthenticator.php'; echo DeploymentAuthenticator::signature('${timestamp}', '${requestId}', '', '${key}', 'GET', '/api/auth/session');`], { encoding: "utf8" });
   assert.equal(phpProbe.status, 0, phpProbe.stderr);
   assert.equal(probeSignature, phpProbe.stdout);
   const homeSignature = signStagingDeployRequest(timestamp, requestId, "", key, "GET", "/");
-  const phpHome = spawnSync("php", ["-r", `require 'backend/src/StagingDeployment.php'; echo DeploymentAuthenticator::signature('${timestamp}', '${requestId}', '', '${key}', 'GET', '/');`], { encoding: "utf8" });
+  const phpHome = spawnSync("php", ["-r", `require 'backend/deploy/shared-hosting/infrastructure/DeploymentAuthenticator.php'; echo DeploymentAuthenticator::signature('${timestamp}', '${requestId}', '', '${key}', 'GET', '/');`], { encoding: "utf8" });
   assert.equal(phpHome.status, 0, phpHome.stderr);
   assert.equal(homeSignature, phpHome.stdout);
   assert.throws(() => signStagingDeployRequest(timestamp, requestId, "", key, "GET", "/api/anything"));

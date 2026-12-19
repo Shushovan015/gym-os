@@ -45,4 +45,15 @@ try {
 } catch (Throwable) {
     hostingUnavailable();
 }
-require $entry;
+$deploymentDirectory = realpath(dirname($configuration) . '/deployment');
+if (!$deploymentDirectory || is_link(dirname($configuration) . '/deployment')) hostingUnavailable();
+foreach (['DeploymentGate.php', 'DeploymentAuthenticator.php', 'StagingDeployment.php', 'DeploymentRequestRouter.php'] as $infrastructureFile) {
+    $path = $deploymentDirectory . '/' . $infrastructureFile;
+    if (!is_file($path) || is_link($path) || !is_readable($path)) hostingUnavailable();
+    require_once $path;
+}
+try {
+    DeploymentRequestRouter::dispatch(dirname($configuration), $documentRoot, $entry);
+} catch (Throwable) {
+    hostingUnavailable();
+}
