@@ -9,5 +9,5 @@ test("staging infrastructure bootstrap stays allowlisted and recoverable", () =>
   });
   assert.equal(result.status, 0, result.stdout + result.stderr);
   assert.doesNotMatch(result.stdout + result.stderr, /fixture-secret-marker/);
-  assert.match(result.stdout, /Bootstrap tests (?:skipped|install, dry-run, rollback, interruption, traversal, unexpected-file, production-path, and preservation tests passed)/);
+  assert.match(result.stdout, /^(?:Bootstrap install, dry-run, rollback, interruption, traversal, unexpected-file, production-path, and preservation tests passed\.|Bootstrap tests skipped \(PHP Zip extension missing\)\.)$/m);
 });
