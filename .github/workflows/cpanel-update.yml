@@ -1,0 +1,239 @@
+name: Prepare cPanel update
+
+on:
+  push:
+    branches:
+      - migration/php-mariadb
+  workflow_dispatch:
+    inputs:
+      upload_staging:
+        description: Upload the tested package to the staging SFTP inbox
+        type: boolean
+        default: false
+      activate_staging:
+        description: Activate the uploaded package on staging
+        type: boolean
+        default: false
+      resume_from:
+        description: Resume a failed staging release from its failed phase
+        type: choice
+        options:
+          - full
+          - prepare
+          - hold
+          - backup
+          - migrate
+          - activate
+          - health
+          - open
+        default: full
+      resume_revision:
+        description: Full Git SHA of the interrupted release when the branch has advanced
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - run: sudo apt-get update && sudo apt-get install -y php-cli php-zip composer zip
+
+      - run: npm ci
+
+      - run: npm test
+
+      - run: node --test backend/tests/security-boundary.test.mjs
+
+      - run: php backend/tests/staging-deployment.php
+
+      - run: node --test backend/tests/staging-deployment.test.mjs
+
+      - name: Validate PHP syntax
+        shell: bash
+        run: find backend -type f -name '*.php' -print0 | xargs -0 -n1 php -l
+
+      - run: composer install --working-dir=backend --no-dev --prefer-dist --optimize-autoloader --no-interaction
+
+      - run: npm run package:update
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cpanel-update-${{ github.sha }}
+          path: releases/*-cpanel.zip*
+          if-no-files-found: error
+
+  staging-inbox:
+    if: github.ref == 'refs/heads/migration/php-mariadb' && ((github.event_name == 'push' && vars.STAGING_DEPLOY_ENABLED == 'true') || (github.event_name == 'workflow_dispatch' && (inputs.upload_staging || inputs.activate_staging || inputs.resume_from != 'full')))
+    needs: build
+    environment: cpanel-staging
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: cpanel-update-${{ github.sha }}
+          path: update
+
+      - name: Install FTPS client
+        run: sudo apt-get update && sudo apt-get install -y lftp
+
+      - name: Transfer to the staging inbox using FTPS
+        id: transfer
+        shell: bash
+        env:
+          FTP_PASSWORD: ${{ secrets.STAGING_FTP_PASSWORD }}
+          FTP_HOST: ${{ vars.STAGING_FTP_HOST }}
+          FTP_PORT: ${{ vars.STAGING_FTP_PORT }}
+          FTP_USER: ${{ vars.STAGING_FTP_USER }}
+          INBOX: ${{ vars.STAGING_FTP_INBOX }}
+        run: |
+          set -euo pipefail
+          umask 077
+
+          [[ "$FTP_HOST" =~ ^[a-zA-Z0-9][a-zA-Z0-9.-]*$ ]]
+          [[ "$FTP_PORT" == "21" ]]
+          [[ "$FTP_USER" =~ ^[a-zA-Z0-9][a-zA-Z0-9_.@-]*$ ]]
+          [[ "$INBOX" =~ ^/[a-zA-Z0-9_/-]+$ && "$INBOX" == */inbox ]]
+          test -n "$FTP_PASSWORD"
+
+          cd update
+          shopt -s nullglob
+          archives=(*-cpanel.zip)
+          [[ "${#archives[@]}" == 1 ]]
+
+          archive=${archives[0]}
+          [[ "$archive" =~ ^aa-health-club-update-[a-zA-Z0-9]+-cpanel\.zip$ ]]
+          sha256sum --strict -c "$archive.sha256"
+          digest=$(awk 'NR == 1 {print $1}' "$archive.sha256")
+          [[ "$digest" =~ ^[a-f0-9]{64}$ ]]
+
+          export LFTP_PASSWORD="$FTP_PASSWORD"
+
+          lftp --env-password -u "$FTP_USER" \
+            -p "$FTP_PORT" "ftp://$FTP_HOST" \
+            -e "set cmd:fail-exit yes; set ftp:ssl-force true; set ftp:ssl-protect-data true; set ssl:verify-certificate yes; cd $INBOX; put $archive -o $archive.part; mv $archive.part $archive; put $archive.sha256; bye"
+
+          echo "archive=$archive" >> "$GITHUB_OUTPUT"
+          echo "sha256=$digest" >> "$GITHUB_OUTPUT"
+
+      - name: Activate the staging release
+        if: github.ref == 'refs/heads/migration/php-mariadb' && ((github.event_name == 'push' && vars.STAGING_DEPLOY_ENABLED == 'true') || (github.event_name == 'workflow_dispatch' && (inputs.activate_staging || inputs.resume_from != 'full')))
+        shell: bash
+        env:
+          STAGING_DEPLOY_HMAC_KEY: ${{ secrets.STAGING_DEPLOY_HMAC_KEY }}
+          DEPLOY_REVISION: ${{ inputs.resume_revision || github.sha }}
+          SOURCE_REVISION: ${{ github.sha }}
+          ARCHIVE: ${{ steps.transfer.outputs.archive }}
+          SHA256: ${{ steps.transfer.outputs.sha256 }}
+          RESUME_FROM: ${{ inputs.resume_from || 'full' }}
+        run: |
+          set -euo pipefail
+          set +x
+          umask 077
+          [[ "$ARCHIVE" =~ ^aa-health-club-update-[a-zA-Z0-9]+-cpanel\.zip$ ]]
+          [[ "$SHA256" =~ ^[a-f0-9]{64}$ ]]
+          [[ "${#STAGING_DEPLOY_HMAC_KEY}" -ge 32 ]]
+          [[ "$DEPLOY_REVISION" =~ ^[a-f0-9]{40}$ ]]
+          [[ "$SOURCE_REVISION" =~ ^[a-f0-9]{40}$ ]]
+          if [[ "$RESUME_FROM" == full && "$DEPLOY_REVISION" != "$SOURCE_REVISION" ]]; then
+            echo 'resume_revision is only valid for a recovery run.' >&2
+            exit 2
+          fi
+          endpoint='https://staging.aakashshakya.com.np/api/deploy'
+          response_file=$(mktemp)
+          trap 'rm -f -- "$response_file"' EXIT
+
+          call_deploy() {
+            local body=$1 expected=$2 timestamp request_id signature response
+            body=$(jq -c --arg revision "$DEPLOY_REVISION" --arg source "$SOURCE_REVISION" \
+              '. + {revision:$revision} + (if .action == "prepare" then {sourceRevision:$source} else {} end)' <<< "$body")
+            timestamp=$(date +%s)
+            request_id=$(openssl rand -hex 16)
+            signature=$(node scripts/staging-deploy-signature.mjs "$timestamp" "$request_id" POST /api/deploy "$body")
+            curl --silent --show-error --fail \
+              -H 'Content-Type: application/json' \
+              -H "X-Gym-Deploy-Timestamp: $timestamp" \
+              -H "X-Gym-Deploy-Request-Id: $request_id" \
+              -H "X-Gym-Deploy-Signature: $signature" \
+              --data-binary "$body" --output "$response_file" "$endpoint"
+            jq -e --arg state "$expected" '.ok == true and .state == $state' "$response_file" >/dev/null
+            printf 'Staging deployment phase completed: %s\n' "$expected"
+          }
+
+          call_probe() {
+            local path=$1 expected_status=$2 timestamp request_id signature status url
+            timestamp=$(date +%s)
+            request_id=$(openssl rand -hex 16)
+            signature=$(node scripts/staging-deploy-signature.mjs "$timestamp" "$request_id" GET "$path" '')
+            if [[ "$path" == '/' ]]; then
+              url='https://staging.aakashshakya.com.np/?__deploy_health=home'
+            else
+              url="https://staging.aakashshakya.com.np$path"
+            fi
+            status=$(curl --silent --show-error --output "$response_file" --write-out '%{http_code}' \
+              -H 'X-Gym-Deploy-Health: 1' \
+              -H "X-Gym-Deploy-Timestamp: $timestamp" \
+              -H "X-Gym-Deploy-Request-Id: $request_id" \
+              -H "X-Gym-Deploy-Signature: $signature" "$url")
+            [[ "$status" == "$expected_status" ]]
+            if [[ "$path" == '/' ]]; then
+              grep -q 'id="root"' "$response_file"
+              grep -q '/assets/' "$response_file"
+            elif [[ "$path" == '/api/auth/session' ]]; then
+              jq -e '.user == null' "$response_file" >/dev/null
+            fi
+            printf 'Staging health probe passed: %s (%s)\n' "$path" "$status"
+          }
+
+          case "$RESUME_FROM" in
+            full|prepare|hold|backup|migrate|activate|health|open) ;;
+            *) echo 'Invalid staging resume phase.' >&2; exit 2 ;;
+          esac
+          phases=(prepare hold backup migrate activate health open)
+          start=0
+          if [[ "$RESUME_FROM" != full ]]; then
+            for index in "${!phases[@]}"; do
+              if [[ "${phases[$index]}" == "$RESUME_FROM" ]]; then start=$index; break; fi
+            done
+          fi
+          for index in "${!phases[@]}"; do
+            (( index >= start )) || continue
+            phase=${phases[$index]}
+            case "$phase" in
+              prepare)
+                prepare_body=$(printf '{"action":"prepare","archive":"%s","sha256":"%s"}' "$ARCHIVE" "$SHA256")
+                call_deploy "$prepare_body" prepared
+                ;;
+              hold) call_deploy '{"action":"hold"}' held ;;
+              backup) call_deploy '{"action":"backup"}' backed_up ;;
+              migrate) call_deploy '{"action":"migrate"}' migrated ;;
+              activate) call_deploy '{"action":"activate"}' activated ;;
+              health)
+                call_deploy '{"action":"health"}' healthy
+                call_probe / 200
+                call_probe /api/auth/session 200
+                call_probe /api/members 401
+                ;;
+              open) call_deploy '{"action":"open"}' complete ;;
+            esac
+          done
