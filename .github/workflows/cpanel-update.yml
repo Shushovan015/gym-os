@@ -89,4 +89,4 @@ jobs:
 
           lftp --env-password -u "$FTP_USER" \
             -p "$FTP_PORT" "ftp://$FTP_HOST" \
-            -e "set cmd:fail-exit yes; set ftp:ssl-force true; set ftp:ssl-protect-data true; set ssl:verify-certificate yes; cd $INBOX; put -o $archive.part $archive; mv $archive.part $archive; put -o $archive.sha256 $archive.sha256; bye"
+            -e "set cmd:fail-exit yes; set ftp:ssl-force true; set ftp:ssl-protect-data true; set ssl:verify-certificate yes; cd $INBOX; put $archive -o $archive.part; mv $archive.part $archive; put $archive.sha256; bye"
