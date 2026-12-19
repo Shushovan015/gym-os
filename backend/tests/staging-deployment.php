@@ -1,0 +1,252 @@
+<?php
+declare(strict_types=1);
+
+require __DIR__ . '/../src/DeploymentGate.php';
+require __DIR__ . '/../src/GymSchema.php';
+require __DIR__ . '/../src/StagingDeployment.php';
+require __DIR__ . '/../src/MigrationRunner.php';
+
+function check(bool $condition, string $message): void
+{
+    if (!$condition) throw new RuntimeException($message);
+}
+
+function request(StagingDeployment $deployment, array $data, ?string $requestId = null, ?string $body = null): array
+{
+    $data['revision'] ??= str_repeat('a', 40);
+    if (($data['action'] ?? null) === 'prepare') $data['sourceRevision'] ??= str_repeat('a', 40);
+    $body ??= json_encode($data, JSON_THROW_ON_ERROR);
+    $timestamp = (string) time();
+    $requestId ??= bin2hex(random_bytes(16));
+    return $deployment->handle($body, [
+        'timestamp' => $timestamp,
+        'request-id' => $requestId,
+        'signature' => DeploymentAuthenticator::signature($timestamp, $requestId, $body, getenv('GYM_DEPLOY_HMAC_KEY') ?: ''),
+    ]);
+}
+
+function responseState(array $response): ?string
+{
+    return $response[1]['state'] ?? null;
+}
+
+$root = sys_get_temp_dir() . '/gym-staging-deploy-' . bin2hex(random_bytes(8));
+$private = $root . '/gym-private';
+$web = $root . '/public_html';
+$backupDirectory = $private . '/backups';
+mkdir($private . '/backend/database/migrations', 0700, true);
+mkdir($private . '/inbox', 0700, true);
+mkdir($backupDirectory, 0700, true);
+mkdir($web . '/assets', 0700, true);
+mkdir($web . '/api', 0700, true);
+file_put_contents($private . '/backend/database/migrations/001_fixture.sql', 'CREATE TABLE fixture (id INT);');
+file_put_contents($web . '/.htaccess', "Options -Indexes\nRewriteEngine On\n");
+file_put_contents($web . '/index.html', 'old index');
+file_put_contents($web . '/assets/old-asset.js', 'old asset');
+file_put_contents($web . '/api/index.php', 'old api');
+file_put_contents($web . '/vite.svg', 'old vite');
+file_put_contents($web . '/members-import-template.csv', 'old csv');
+putenv('GYM_DEPLOYMENT_TEST=1');
+putenv('GYM_DEPLOY_HMAC_KEY=' . str_repeat('K', 64));
+putenv('GYM_BACKUP_DIR=' . $backupDirectory);
+
+try {
+    $nonceDir = $root . '/nonces';
+    $timestamp = (string) time();
+    $requestId = bin2hex(random_bytes(16));
+    $body = '{"action":"hold"}';
+    $signature = DeploymentAuthenticator::signature($timestamp, $requestId, $body, str_repeat('K', 64));
+    check(DeploymentAuthenticator::verifyAndConsume($timestamp, $requestId, $signature, $body, str_repeat('K', 64), $nonceDir, time()), 'valid HMAC was rejected');
+    check(!DeploymentAuthenticator::verifyAndConsume($timestamp, $requestId, $signature, $body, str_repeat('K', 64), $nonceDir, time()), 'replayed request ID was accepted');
+    $staleTime = (string) (time() - 301);
+    $staleId = bin2hex(random_bytes(16));
+    $staleSignature = DeploymentAuthenticator::signature($staleTime, $staleId, $body, str_repeat('K', 64));
+    check(!DeploymentAuthenticator::verifyAndConsume($staleTime, $staleId, $staleSignature, $body, str_repeat('K', 64), $nonceDir, time()), 'stale timestamp was accepted');
+    check(!DeploymentAuthenticator::verifyAndConsume($timestamp, bin2hex(random_bytes(16)), str_repeat('0', 64), $body, str_repeat('K', 64), $nonceDir, time()), 'invalid signature was accepted');
+    $homeId = bin2hex(random_bytes(16));
+    $homeSig = DeploymentAuthenticator::signature($timestamp, $homeId, '', str_repeat('K', 64), 'GET', '/');
+    check(DeploymentAuthenticator::verifyAndConsume($timestamp, $homeId, $homeSig, '', str_repeat('K', 64), $nonceDir, time(), 'GET', '/'), 'signed homepage probe was rejected');
+    check(!DeploymentAuthenticator::verifyAndConsume($timestamp, bin2hex(random_bytes(16)), $homeSig, '', str_repeat('K', 64), $nonceDir, time(), 'GET', '/api/any'), 'HMAC was accepted for an arbitrary route');
+    check(MigrationRunner::tablesFromFile(__DIR__ . '/../src/GymSchema.php') === GymSchema::TABLES, 'migration schema parser differs from the declared table list');
+    StagingDeployment::assertStagingDatabaseDsn('mysql:host=localhost;dbname=aakashsh_gym_staging;charset=utf8mb4');
+    foreach ([
+        'mysql:host=production.example;dbname=aakashsh_gym_staging;charset=utf8mb4',
+        'mysql:host=localhost;unix_socket=/tmp/mysql.sock;dbname=aakashsh_gym_staging;charset=utf8mb4',
+        'mysql:host=localhost;dbname=aakashsh_gym;charset=utf8mb4',
+        'mysql:host=localhost;dbname=aakashsh_gym_staging;dbname=aakashsh_gym;charset=utf8mb4',
+        'mysql:host=localhost;dbname=aakashsh_gym_staging;charset=utf8mb4;port=3307',
+    ] as $unsafeDsn) {
+        try {
+            StagingDeployment::assertStagingDatabaseDsn($unsafeDsn);
+            throw new RuntimeException('unexpected database DSN was accepted');
+        } catch (RuntimeException $error) {
+            check(str_contains($error->getMessage(), 'DSN'), 'database DSN rejection failed for an unrelated reason');
+        }
+    }
+
+    try {
+        StagingDeployment::assertStagingTarget('/home/aakashsh/domains/aakashshakya.com.np/gym-private',
+            '/home/aakashsh/domains/aakashshakya.com.np/public_html');
+        throw new RuntimeException('production target was accepted');
+    } catch (RuntimeException $error) {
+        check(str_contains($error->getMessage(), 'staging'), 'production rejection failed for an unrelated reason');
+    }
+
+    $shared = DeploymentGate::shared($private);
+    check(is_resource($shared), 'shared application lock failed');
+    $probe = fopen($private . '/updates/application.lock', 'c');
+    check(is_resource($probe) && !flock($probe, LOCK_EX | LOCK_NB), 'exclusive lock did not wait for an in-flight request');
+    flock($shared, LOCK_UN);
+    fclose($shared);
+    check(flock($probe, LOCK_EX | LOCK_NB), 'exclusive lock did not proceed after request completion');
+    flock($probe, LOCK_UN);
+    fclose($probe);
+
+    if (!class_exists(ZipArchive::class)) {
+        echo "Authentication, replay, lock and production-path tests passed; ZIP/state-machine tests skipped (PHP Zip extension missing).\n";
+    } else {
+        $archiveName = 'aa-health-club-update-Fixture9-cpanel.zip';
+        $archivePath = $private . '/inbox/' . $archiveName;
+        $zip = new ZipArchive();
+        check($zip->open($archivePath, ZipArchive::CREATE | ZipArchive::OVERWRITE) === true, 'could not create fixture ZIP');
+        foreach ([
+            'gym-private/backend/vendor/autoload.php' => '<?php',
+            'gym-private/backend/src/database.php' => '<?php',
+            'gym-private/backend/src/GymSchema.php' => "<?php final class GymSchema { public const TABLES = ['fixture']; }",
+            'gym-private/backend/src/MigrationRunner.php' => '<?php',
+            'gym-private/backend/bin/migrate.php' => '<?php',
+            'gym-private/backend/public/index.php' => "<?php '/api/auth/session' => 'GET'; '/api/members' => 'GET';",
+            'gym-private/backend/database/migrations/001_fixture.sql' => 'CREATE TABLE fixture (id INT);',
+            'public_html/index.html' => 'new index',
+            'public_html/assets/index-abcd1234.js' => 'new asset',
+            'public_html/api/index.php' => 'new api',
+            'public_html/vite.svg' => 'new vite',
+            'public_html/members-import-template.csv' => 'new csv',
+        ] as $path => $contents) check($zip->addFromString($path, $contents), 'could not add fixture ZIP entry');
+        check($zip->close(), 'could not close fixture ZIP');
+        $digest = hash_file('sha256', $archivePath);
+        file_put_contents($archivePath . '.sha256', $digest . '  ' . $archiveName . "\n");
+
+        $unsafe = $root . '/unsafe.zip';
+        $zip = new ZipArchive();
+        check($zip->open($unsafe, ZipArchive::CREATE | ZipArchive::OVERWRITE) === true, 'could not create unsafe ZIP fixture');
+        $zip->addFromString('../outside.txt', 'unsafe');
+        $zip->close();
+        try {
+            StagingDeployment::extractUpdate($unsafe, hash_file('sha256', $unsafe), $root . '/unsafe-extract');
+            throw new RuntimeException('unsafe ZIP path was accepted');
+        } catch (RuntimeException $error) {
+            check(str_contains($error->getMessage(), 'Unsafe'), 'unsafe ZIP rejected unexpectedly');
+        }
+        foreach (['gym-private/config.php', 'public_html/link.txt'] as $unsafePath) {
+            $unsafe = $root . '/unsafe-' . (str_contains($unsafePath, 'config') ? 'config' : 'link') . '.zip';
+            $zip = new ZipArchive();
+            check($zip->open($unsafe, ZipArchive::CREATE | ZipArchive::OVERWRITE) === true, 'could not create unsafe package fixture');
+            $zip->addFromString($unsafePath, 'unexpected');
+            if (str_contains($unsafePath, 'link')) {
+                check($zip->setExternalAttributesName($unsafePath, ZipArchive::OPSYS_UNIX, 0120777 << 16), 'could not mark ZIP symlink fixture');
+            }
+            $zip->close();
+            try {
+                StagingDeployment::extractUpdate($unsafe, hash_file('sha256', $unsafe), $root . '/unsafe-extract');
+                throw new RuntimeException('unexpected or linked ZIP file was accepted');
+            } catch (RuntimeException $error) {
+                check(str_contains($error->getMessage(), 'Unexpected') || str_contains($error->getMessage(), 'Links'), 'unsafe ZIP rejected unexpectedly');
+            }
+        }
+
+        $failBackup = true;
+        $failMigration = true;
+        $backup = static function (string $private) use (&$failBackup, $backupDirectory): string {
+            if ($failBackup) throw new RuntimeException('fixture backup failure');
+            $path = $backupDirectory . '/gym-20261219-120000-0123456789abcdef.zip';
+            file_put_contents($path, 'verified fixture backup');
+            return $path;
+        };
+        $migrate = static function () use (&$failMigration): void {
+            if ($failMigration) throw new RuntimeException('fixture migration failure');
+        };
+        $deployment = new StagingDeployment($private, $web, $backup, $migrate);
+        $badName = request($deployment, ['action' => 'prepare', 'archive' => '../' . $archiveName, 'sha256' => $digest]);
+        check($badName[0] !== 200 && !is_file($private . '/updates/maintenance'), 'invalid archive name reached maintenance');
+        check(request($deployment, ['action' => 'prepare', 'archive' => $archiveName, 'sha256' => $digest,
+            'revision' => str_repeat('b', 40)])[0] === 409, 'new package was mislabeled as another Git revision');
+        $prepareRequest = ['action' => 'prepare', 'archive' => $archiveName, 'sha256' => $digest];
+        check(responseState(request($deployment, $prepareRequest)) === 'prepared', 'valid release was not prepared');
+        check(responseState(request($deployment, $prepareRequest)) === 'prepared', 'replayed successful prepare phase was not idempotent');
+        check(responseState(request($deployment, ['action' => 'prepare', 'archive' => 'aa-health-club-update-Rerun8-cpanel.zip', 'sha256' => str_repeat('f', 64)])) === 'prepared', 'same-revision prepare retry did not reuse the verified prior package');
+        check(request($deployment, ['action' => 'hold', 'revision' => str_repeat('b', 40)])[0] === 409
+            && !is_file($private . '/updates/maintenance-pending'), 'different Git revision advanced the prepared release');
+
+        $deployLock = fopen($private . '/updates/deployment.lock', 'c');
+        check(is_resource($deployLock) && flock($deployLock, LOCK_EX | LOCK_NB), 'could not acquire deployment concurrency fixture lock');
+        $concurrent = request($deployment, ['action' => 'hold']);
+        check($concurrent[0] === 409, 'concurrent activation was not rejected');
+        flock($deployLock, LOCK_UN);
+        fclose($deployLock);
+
+        check(responseState(request($deployment, ['action' => 'hold'])) === 'held', 'maintenance hold failed');
+        $heldState = json_decode((string) file_get_contents($private . '/updates/deployment.json'), true);
+        file_put_contents($private . '/updates/maintenance-pending', $heldState['workspace'] . "\n");
+        check(responseState(request($deployment, ['action' => 'hold'])) === 'held', 'hold retry could not recover a leftover pending marker');
+        check(!is_file($private . '/updates/maintenance-pending'), 'hold retry left maintenance-pending behind');
+        check(responseState(request($deployment, ['action' => 'hold'])) === 'held', 'replayed successful hold phase was not idempotent');
+        check(is_file($private . '/updates/maintenance') && str_contains(file_get_contents($web . '/.htaccess'), 'R=503'), 'maintenance gate was not persisted');
+        check(request($deployment, ['action' => 'backup'])[0] === 409, 'backup failure was not reported');
+        check(is_file($private . '/updates/maintenance'), 'backup failure cleared maintenance');
+        check(request($deployment, ['action' => 'open'])[0] === 409, 'failed deployment reopened automatically');
+        $failBackup = false;
+        $deployment = new StagingDeployment($private, $web, $backup, $migrate);
+        check(responseState(request($deployment, ['action' => 'backup'])) === 'backed_up', 'failed backup phase could not safely resume');
+        check(responseState(request($deployment, ['action' => 'backup'])) === 'backed_up', 'replayed successful backup phase was not idempotent');
+        $backupPath = $backupDirectory . '/gym-20261219-120000-0123456789abcdef.zip';
+        $backupContents = file_get_contents($backupPath);
+        $migrationCalls = 0;
+        $migrate = static function () use (&$failMigration, &$migrationCalls): void {
+            $migrationCalls++;
+            if ($failMigration) throw new RuntimeException('fixture migration failure');
+        };
+        $deployment = new StagingDeployment($private, $web, $backup, $migrate);
+        file_put_contents($backupPath, 'tampered backup fixture');
+        $callsBeforeTamperedBackup = $migrationCalls;
+        check(request($deployment, ['action' => 'migrate'])[0] === 409, 'changed backup digest was accepted');
+        check($migrationCalls === $callsBeforeTamperedBackup, 'migration ran before backup digest verification');
+        file_put_contents($backupPath, $backupContents);
+        $migrate = static function () use (&$failMigration): void {
+            if ($failMigration) throw new RuntimeException('fixture migration failure');
+        };
+        check(request($deployment, ['action' => 'migrate'])[0] === 409, 'migration failure was not reported');
+        check(is_file($private . '/updates/maintenance'), 'migration failure cleared maintenance');
+        $failMigration = false;
+        $deployment = new StagingDeployment($private, $web, $backup, $migrate);
+        check(responseState(request($deployment, ['action' => 'migrate'])) === 'migrated', 'failed migration phase could not safely resume');
+        check(responseState(request($deployment, ['action' => 'migrate'])) === 'migrated', 'replayed successful migration phase was not idempotent');
+        check(responseState(request($deployment, ['action' => 'activate'])) === 'activated', 'release activation failed');
+        check(responseState(request($deployment, ['action' => 'activate'])) === 'activated', 'replayed successful activation phase was not idempotent');
+        check(file_get_contents($web . '/index.html') === 'new index', 'new release was not switched into place');
+        $failMigration = true;
+        check(request($deployment, ['action' => 'health'])[0] === 409, 'health failure was not reported');
+        check(is_file($private . '/updates/maintenance'), 'health failure cleared maintenance');
+        $failMigration = false;
+        $deployment = new StagingDeployment($private, $web, $backup, $migrate);
+        check(responseState(request($deployment, ['action' => 'health'])) === 'healthy', 'deployment health phase could not recover');
+        check(responseState(request($deployment, ['action' => 'health'])) === 'healthy', 'replayed successful health phase was not idempotent');
+        $completeState = json_decode((string) file_get_contents($private . '/updates/deployment.json'), true);
+        file_put_contents($private . '/updates/maintenance-pending', $completeState['workspace'] . "\n");
+        check(DeploymentGate::shared($private) === false, 'pending maintenance did not block new requests');
+        check(responseState(request($deployment, ['action' => 'open'])) === 'complete', 'verified release did not open');
+        check(responseState(request($deployment, ['action' => 'open'])) === 'complete', 'replayed successful open phase was not idempotent');
+        check(!is_file($private . '/updates/maintenance') && !is_file($private . '/updates/maintenance-pending')
+            && !str_contains(file_get_contents($web . '/.htaccess'), 'R=503'), 'successful open left maintenance active');
+        check(count(glob($private . '/updates/release-*/previous/index.html')) === 1, 'previous release was not retained');
+        echo "HMAC, replay, concurrency, failure recovery, unsafe ZIP, production-path and state-machine tests passed.\n";
+    }
+} finally {
+    $remove = static function (string $path) use (&$remove): void {
+        if (is_link($path) || is_file($path)) { unlink($path); return; }
+        if (!is_dir($path)) return;
+        foreach (new FilesystemIterator($path, FilesystemIterator::SKIP_DOTS) as $entry) $remove($entry->getPathname());
+        rmdir($path);
+    };
+    $remove($root);
+}

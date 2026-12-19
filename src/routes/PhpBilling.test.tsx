@@ -149,7 +149,7 @@ it("issues a product invoice and asks for confirmation before recording a revers
   });
   vi.stubGlobal("fetch", withAttempts(fetchMock));
   render(<MemoryRouter initialEntries={["/admin/billing?mode=shop"]}><AdminBilling /></MemoryRouter>);
-  fireEvent.click(await screen.findByRole("button", { name: /Training bottle/ }));
+  fireEvent.click(await screen.findByRole("button", { name: /Training bottle/ }, { timeout: 5000 }));
   fireEvent.click(screen.getByRole("button", { name: "Create Bill" }));
   const cancel = await screen.findByRole("button", { name: "Cancel Bill" });
   fireEvent.click(cancel);

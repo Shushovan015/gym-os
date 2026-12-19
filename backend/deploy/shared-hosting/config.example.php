@@ -9,6 +9,10 @@ return [
     'GYM_PRIVATE_MEDIA_DIR' => '/absolute/private/path/member-media',
     'GYM_PRODUCT_MEDIA_DIR' => '/absolute/private/path/catalog-media',
     'GYM_BACKUP_DIR' => '/absolute/private/path/backups',
+    // Required for authenticated staging activation; generate at least 32 random bytes.
+    'GYM_DEPLOY_HMAC_KEY' => '',
+    // Same encryption password used for GymBackup archives.
+    'GYM_BACKUP_PASSWORD' => '',
     'GYM_SMTP_HOST' => '',
     'GYM_SMTP_PORT' => '587',
     'GYM_SMTP_ENCRYPTION' => 'tls',

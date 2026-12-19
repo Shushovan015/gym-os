@@ -32,7 +32,8 @@ try {
     $values = require $configuration;
     $allowed = ['GYM_DB_DSN', 'GYM_DB_USER', 'GYM_DB_PASSWORD', 'GYM_PRIVATE_MEDIA_DIR', 'GYM_PRODUCT_MEDIA_DIR',
         'GYM_BACKUP_DIR', 'GYM_SMTP_HOST', 'GYM_SMTP_PORT', 'GYM_SMTP_ENCRYPTION', 'GYM_SMTP_FROM',
-        'GYM_SMTP_USER', 'GYM_SMTP_PASSWORD', 'GYM_MEMBERS_WEBHOOK_URL', 'GYM_MEMBERS_WEBHOOK_SECRET'];
+        'GYM_SMTP_USER', 'GYM_SMTP_PASSWORD', 'GYM_MEMBERS_WEBHOOK_URL', 'GYM_MEMBERS_WEBHOOK_SECRET',
+        'GYM_BACKUP_PASSWORD', 'GYM_DEPLOY_HMAC_KEY'];
     if (!is_array($values) || !function_exists('putenv')) hostingUnavailable();
     if (!is_string($values['GYM_DB_USER'] ?? null) || trim($values['GYM_DB_USER']) === ''
         || strcasecmp(trim($values['GYM_DB_USER']), 'root') === 0) hostingUnavailable();
@@ -40,6 +41,7 @@ try {
         if (!in_array($name, $allowed, true) || !is_string($value) || str_contains($value, chr(0))
             || !putenv($name . '=' . $value)) hostingUnavailable();
     }
+    if (!putenv('GYM_PRIVATE_DIR=' . dirname($configuration)) || !putenv('GYM_WEB_ROOT=' . $documentRoot)) hostingUnavailable();
 } catch (Throwable) {
     hostingUnavailable();
 }

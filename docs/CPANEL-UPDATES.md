@@ -1,5 +1,7 @@
 # Update A&A Health Club on cPanel
 
+For the HMAC-authenticated staging-only Actions activation path and its one-time manual installation requirements, see [Automated staging activation](STAGING-AUTOMATED-DEPLOYMENT.md). That staging design supersedes the older optional-workflow guidance at the end of this document. Do not use the legacy `cpanel-update.php` process-based updater on hosts where process execution is disabled.
+
 Start with the existing fresh installation on the cpanel-release-2026-12-10 tag. Use this guide for later updates. The update ZIP replaces compiled frontend and PHP code and can append approved MariaDB migrations. It leaves the installed configuration, sessions, photos, catalog media, logs, encrypted backups and document-root settings in place. The account runs PHP CLI and Bash. Node.js and Composer run on your computer or CI.
 
 If you are starting from the original installer or have no local source checkout, use the [standalone updater handoff](CPANEL-UPDATE-COMPATIBILITY.md) for the verified download, checksum and one-time installation commands.

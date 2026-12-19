@@ -36,6 +36,8 @@ require __DIR__ . '/../src/InvoiceMailTransport.php';
 require __DIR__ . '/../src/InvoiceMail.php';
 require __DIR__ . '/../src/ProductMedia.php';
 require __DIR__ . '/../src/InvoiceBalancePayments.php';
+require __DIR__ . '/../src/DeploymentGate.php';
+require __DIR__ . '/../src/StagingDeployment.php';
 
 function respond(int $status, array $body): never
 {
@@ -61,6 +63,42 @@ if (strlen($_SERVER['QUERY_STRING'] ?? '') > 4096) {
 }
 if ($method === 'GET' && array_filter($_GET, 'is_array')) {
     respond(422, ['error' => 'Query parameters must be scalar.']);
+}
+if ($path === '/' && $method === 'GET' && ($_SERVER['QUERY_STRING'] ?? '') === '__deploy_health=home'
+    && ($_SERVER['HTTP_X_GYM_DEPLOY_HEALTH'] ?? '') === '1' && !isset($_COOKIE[Auth::SESSION_NAME])
+    && (int) ($_SERVER['CONTENT_LENGTH'] ?? 0) === 0) {
+    try {
+        $private = getenv('GYM_PRIVATE_DIR') ?: '';
+        $web = getenv('GYM_WEB_ROOT') ?: '';
+        StagingDeployment::assertStagingTarget($private, $web);
+        $updates = DeploymentGate::updatesDirectory($private);
+        if (!file_exists($updates . '/maintenance') && !file_exists($updates . '/maintenance-pending')) {
+            respond(404, ['error' => 'Authenticated maintenance probe is unavailable.']);
+        }
+        $timestamp = $_SERVER['HTTP_X_GYM_DEPLOY_TIMESTAMP'] ?? '';
+        $requestId = $_SERVER['HTTP_X_GYM_DEPLOY_REQUEST_ID'] ?? '';
+        $signature = $_SERVER['HTTP_X_GYM_DEPLOY_SIGNATURE'] ?? '';
+        if (!DeploymentAuthenticator::verifyAndConsume($timestamp, $requestId, $signature, '', getenv('GYM_DEPLOY_HMAC_KEY') ?: '',
+            $updates . '/nonces', time(), 'GET', '/')) {
+            respond(401, ['error' => 'Authenticated health probe required.']);
+        }
+        $probeLock = DeploymentGate::authenticatedProbe($private);
+        $home = $web . '/index.html';
+        $realHome = realpath($home);
+        $body = $realHome === $web . '/index.html' && !is_link($home) ? file_get_contents($home) : false;
+        if (!is_string($body) || strlen($body) > 2 * 1024 * 1024
+            || !str_contains($body, 'id="root"') || !str_contains($body, '/assets/')) {
+            respond(503, ['error' => 'Staging homepage health check failed.']);
+        }
+        http_response_code(200);
+        header('Content-Type: text/html; charset=utf-8');
+        header('Cache-Control: no-store');
+        header('X-Content-Type-Options: nosniff');
+        echo $body;
+        exit;
+    } catch (Throwable) {
+        respond(503, ['error' => 'Staging homepage health check failed.']);
+    }
 }
 $routes = [
     '/api/auth/session' => 'GET',
@@ -141,6 +179,7 @@ $routes = [
     '/api/members/change' => 'POST',
     '/api/members/photo' => 'GET',
     '/api/members/upload-photo' => 'POST',
+    '/api/deploy' => 'POST',
 ];
 if (!isset($routes[$path])) {
     respond(404, ['error' => 'Route not found.']);
@@ -148,6 +187,53 @@ if (!isset($routes[$path])) {
 if ($method !== $routes[$path]) {
     header('Allow: ' . $routes[$path]);
     respond(405, ['error' => 'Method not allowed.']);
+}
+
+if ($path === '/api/deploy') {
+    if (!str_starts_with(strtolower($_SERVER['CONTENT_TYPE'] ?? ''), 'application/json')) {
+        respond(415, ['error' => 'JSON is required.']);
+    }
+    if ((int) ($_SERVER['CONTENT_LENGTH'] ?? 0) > 8192) respond(413, ['error' => 'Deployment request is too large.']);
+    $rawBody = file_get_contents('php://input', false, null, 0, 8193);
+    if (!is_string($rawBody) || strlen($rawBody) > 8192) respond(413, ['error' => 'Deployment request is too large.']);
+    try {
+        $deployment = new StagingDeployment();
+        [$status, $result] = $deployment->handle($rawBody, [
+            'timestamp' => $_SERVER['HTTP_X_GYM_DEPLOY_TIMESTAMP'] ?? '',
+            'request-id' => $_SERVER['HTTP_X_GYM_DEPLOY_REQUEST_ID'] ?? '',
+            'signature' => $_SERVER['HTTP_X_GYM_DEPLOY_SIGNATURE'] ?? '',
+        ]);
+    } catch (Throwable) {
+        respond(503, ['error' => 'Staging deployment endpoint is unavailable.']);
+    }
+    respond($status, $result);
+}
+
+$privateDirectory = getenv('GYM_PRIVATE_DIR') ?: '';
+if ($privateDirectory !== '') {
+    try {
+        $updates = DeploymentGate::updatesDirectory($privateDirectory);
+        $maintenance = file_exists($updates . '/maintenance') || is_link($updates . '/maintenance')
+            || file_exists($updates . '/maintenance-pending') || is_link($updates . '/maintenance-pending');
+        $probe = in_array($path, ['/api/auth/session', '/api/members'], true)
+            && $method === 'GET' && ($_SERVER['QUERY_STRING'] ?? '') === ''
+            && (int) ($_SERVER['CONTENT_LENGTH'] ?? 0) === 0 && !isset($_COOKIE[Auth::SESSION_NAME]);
+        if ($maintenance && $probe) {
+            $timestamp = $_SERVER['HTTP_X_GYM_DEPLOY_TIMESTAMP'] ?? '';
+            $requestId = $_SERVER['HTTP_X_GYM_DEPLOY_REQUEST_ID'] ?? '';
+            $signature = $_SERVER['HTTP_X_GYM_DEPLOY_SIGNATURE'] ?? '';
+            if (!DeploymentAuthenticator::verifyAndConsume($timestamp, $requestId, $signature, '', getenv('GYM_DEPLOY_HMAC_KEY') ?: '',
+                $updates . '/nonces', time(), 'GET', $path)) {
+                respond(401, ['error' => 'Authenticated health probe required.']);
+            }
+            $applicationLock = DeploymentGate::authenticatedProbe($privateDirectory);
+        } else {
+            $applicationLock = DeploymentGate::shared($privateDirectory);
+        }
+    } catch (Throwable) {
+        respond(503, ['error' => 'The gym API is temporarily unavailable.']);
+    }
+    if ($applicationLock === false) respond(503, ['error' => 'The gym site is in maintenance.']);
 }
 
 try {
