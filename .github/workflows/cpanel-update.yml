@@ -71,7 +71,7 @@ jobs:
           if-no-files-found: error
 
   staging-inbox:
-    if: github.ref == 'refs/heads/migration/php-mariadb' && (github.event_name == 'push' || inputs.upload_staging || inputs.resume_from != 'full')
+    if: github.ref == 'refs/heads/migration/php-mariadb' && ((github.event_name == 'push' && vars.STAGING_DEPLOY_ENABLED == 'true') || (github.event_name == 'workflow_dispatch' && (inputs.upload_staging || inputs.resume_from != 'full')))
     needs: build
     environment: cpanel-staging
     runs-on: ubuntu-24.04
@@ -133,7 +133,7 @@ jobs:
           echo "sha256=$digest" >> "$GITHUB_OUTPUT"
 
       - name: Activate the staging release
-        if: github.ref == 'refs/heads/migration/php-mariadb' && (github.event_name == 'push' || inputs.upload_staging || inputs.resume_from != 'full')
+        if: github.ref == 'refs/heads/migration/php-mariadb' && ((github.event_name == 'push' && vars.STAGING_DEPLOY_ENABLED == 'true') || (github.event_name == 'workflow_dispatch' && (inputs.upload_staging || inputs.resume_from != 'full')))
         shell: bash
         env:
           STAGING_DEPLOY_HMAC_KEY: ${{ secrets.STAGING_DEPLOY_HMAC_KEY }}
