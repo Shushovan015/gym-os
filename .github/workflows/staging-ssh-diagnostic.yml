@@ -12,18 +12,28 @@ jobs:
     runs-on: ubuntu-24.04
     environment: cpanel-staging
     timeout-minutes: 5
+    env:
+      SSH_KEY: ${{ secrets.STAGING_SFTP_KEY }}
+      SSH_KNOWN_HOSTS: ${{ secrets.STAGING_KNOWN_HOSTS }}
+      SSH_HOST: ${{ vars.STAGING_SFTP_HOST }}
+      SSH_PORT: ${{ vars.STAGING_SFTP_PORT }}
+      SSH_USER: ${{ vars.STAGING_SFTP_USER }}
     steps:
       - name: Run read-only SSH diagnostics
         shell: bash
-        env:
-          SSH_KEY: ${{ secrets.STAGING_SFTP_KEY }}
-          SSH_KNOWN_HOSTS: ${{ secrets.STAGING_KNOWN_HOSTS }}
-          SSH_HOST: ${{ vars.STAGING_SFTP_HOST }}
-          SSH_PORT: ${{ vars.STAGING_SFTP_PORT }}
-          SSH_USER: ${{ vars.STAGING_SFTP_USER }}
         run: |
           set -euo pipefail
           umask 077
+
+          missing=()
+          [[ -n "$SSH_KEY" ]] || missing+=(STAGING_SFTP_KEY)
+          [[ -n "$SSH_KNOWN_HOSTS" ]] || missing+=(STAGING_KNOWN_HOSTS)
+          [[ -n "$SSH_HOST" ]] || missing+=(STAGING_SFTP_HOST)
+          [[ -n "$SSH_USER" ]] || missing+=(STAGING_SFTP_USER)
+          if (( ${#missing[@]} )); then
+            printf 'Missing cpanel-staging environment values: %s\n' "${missing[*]}" >&2
+            exit 1
+          fi
 
           [[ "$SSH_HOST" =~ ^[a-zA-Z0-9][a-zA-Z0-9.-]*$ ]]
           [[ "${SSH_PORT:-22}" =~ ^[0-9]{1,5}$ ]]
