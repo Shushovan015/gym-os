@@ -286,7 +286,7 @@ final class StagingBootstrapInstaller
             }
             if ($name === 'api' && !is_dir($directory)) throw new RuntimeException('Staging API directory is unavailable.');
         }
-        foreach (['backend/src/database.php', 'backend/src/GymSchema.php', 'backend/src/GymBackup.php', 'backend/src/MigrationRunner.php', 'backend/vendor/autoload.php'] as $file) {
+        foreach (['backend/src/database.php', 'backend/src/GymSchema.php', 'backend/src/GymBackup.php', 'backend/vendor/autoload.php'] as $file) {
             if (!is_file($this->private . '/' . $file) || is_link($this->private . '/' . $file)) throw new RuntimeException('Existing application dependency is unavailable; bootstrap will not install application files.');
         }
         $files = $this->readPackageInfrastructure($realArchive);

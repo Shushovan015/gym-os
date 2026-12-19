@@ -24,7 +24,7 @@ function bootstrapFixture(string $root): array
         file_put_contents($private . '/' . $name, $contents);
     }
     file_put_contents($web . '/.htaccess', 'existing-host-rules');
-    foreach (['database.php', 'GymSchema.php', 'GymBackup.php', 'MigrationRunner.php', 'Members.php'] as $name) {
+    foreach (['database.php', 'GymSchema.php', 'GymBackup.php', 'Members.php'] as $name) {
         file_put_contents($private . '/backend/src/' . $name, 'preserve-' . $name);
     }
     file_put_contents($private . '/backend/vendor/autoload.php', '<?php');
