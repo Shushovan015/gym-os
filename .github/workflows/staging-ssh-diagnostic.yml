@@ -1,0 +1,76 @@
+name: Staging SSH diagnostic
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  diagnose:
+    name: Check staging SSH shell and crontab read access
+    runs-on: ubuntu-24.04
+    environment: cpanel-staging
+    timeout-minutes: 5
+    steps:
+      - name: Run read-only SSH diagnostics
+        shell: bash
+        env:
+          SSH_KEY: ${{ secrets.STAGING_SFTP_KEY }}
+          SSH_KNOWN_HOSTS: ${{ secrets.STAGING_KNOWN_HOSTS }}
+          SSH_HOST: ${{ vars.STAGING_SFTP_HOST }}
+          SSH_PORT: ${{ vars.STAGING_SFTP_PORT }}
+          SSH_USER: ${{ vars.STAGING_SFTP_USER }}
+        run: |
+          set -euo pipefail
+          umask 077
+
+          [[ "$SSH_HOST" =~ ^[a-zA-Z0-9][a-zA-Z0-9.-]*$ ]]
+          [[ "${SSH_PORT:-22}" =~ ^[0-9]{1,5}$ ]]
+          (( ${SSH_PORT:-22} >= 1 && ${SSH_PORT:-22} <= 65535 ))
+          [[ "$SSH_USER" =~ ^[a-zA-Z0-9][a-zA-Z0-9_-]*$ ]]
+          test -n "$SSH_KEY" && test -n "$SSH_KNOWN_HOSTS"
+
+          scratch=$(mktemp -d)
+          trap 'rm -rf -- "$scratch"' EXIT
+          printf '%s\n' "$SSH_KEY" > "$scratch/key"
+          printf '%s\n' "$SSH_KNOWN_HOSTS" > "$scratch/known_hosts"
+          chmod 600 "$scratch/key" "$scratch/known_hosts"
+          unset SSH_KEY SSH_KNOWN_HOSTS
+
+          ssh_options=(
+            -i "$scratch/key"
+            -p "${SSH_PORT:-22}"
+            -o BatchMode=yes
+            -o IdentitiesOnly=yes
+            -o StrictHostKeyChecking=yes
+            -o UserKnownHostsFile="$scratch/known_hosts"
+            -o GlobalKnownHostsFile=/dev/null
+            -o ConnectTimeout=15
+            -o ClearAllForwardings=yes
+            -o RequestTTY=no
+          )
+          target="$SSH_USER@$SSH_HOST"
+
+          printf '%s\n' 'Checking whether the configured identity can run remote shell commands...'
+          if ssh "${ssh_options[@]}" -- "$target" 'whoami && pwd && id'; then
+            echo 'SHELL_ACCESS=available'
+          else
+            echo 'SHELL_ACCESS=unavailable'
+            echo 'CRONTAB_READ_ACCESS=not-tested (shell command failed)'
+            exit 1
+          fi
+
+          printf '%s\n' 'Checking whether crontab is installed...'
+          if ! ssh "${ssh_options[@]}" -- "$target" 'command -v crontab'; then
+            echo 'CRONTAB_READ_ACCESS=unavailable (crontab command missing)'
+            exit 1
+          fi
+
+          printf '%s\n' 'Checking crontab read access; crontab contents are suppressed...'
+          if ssh "${ssh_options[@]}" -- "$target" 'crontab -l >/dev/null 2>&1'; then
+            echo 'CRONTAB_READ_ACCESS=available'
+          else
+            echo 'CRONTAB_READ_ACCESS=unavailable'
+            exit 1
+          fi
