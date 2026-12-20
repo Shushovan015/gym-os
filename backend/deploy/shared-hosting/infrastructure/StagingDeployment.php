@@ -399,6 +399,87 @@ final class StagingDeployment
         return $this->updates . '/' . $name;
     }
 
+    private function candidateBackend(array $state): string
+    {
+        $workspace = $this->workspace($state);
+        $updates = realpath($this->updates);
+        $realWorkspace = realpath($workspace);
+        $realPrivateRoot = realpath($workspace . '/gym-private');
+        foreach ([$workspace, $workspace . '/gym-private', $workspace . '/gym-private/backend',
+            $workspace . '/gym-private/backend/src', $workspace . '/gym-private/backend/database',
+            $workspace . '/gym-private/backend/database/migrations'] as $directory) {
+            if (is_link($directory)) throw new RuntimeException('Candidate release path contains a symlink.');
+        }
+        $candidate = $workspace . '/gym-private/backend';
+        $realCandidate = realpath($candidate);
+        if ($updates === false || $realWorkspace === false || is_link($workspace)
+            || dirname($realWorkspace) !== $updates || $realPrivateRoot === false
+            || dirname($realPrivateRoot) !== $realWorkspace || $realCandidate === false || is_link($candidate)
+            || dirname($realCandidate) !== $realPrivateRoot || !is_dir($realCandidate)) {
+            throw new RuntimeException('Candidate release workspace is unsafe or unavailable.');
+        }
+        foreach (['src/MigrationRunner.php', 'src/GymSchema.php', 'database/migrations'] as $relative) {
+            $path = $candidate . '/' . $relative;
+            if (!file_exists($path) || is_link($path)) throw new RuntimeException('Candidate migration path is unavailable.');
+            $real = realpath($path);
+            if ($real === false || !str_starts_with($real, $realCandidate . DIRECTORY_SEPARATOR)) {
+                throw new RuntimeException('Candidate migration path escapes the release workspace.');
+            }
+        }
+        return $realCandidate;
+    }
+
+    private function activatedBackend(): string
+    {
+        $expected = $this->private . '/backend';
+        $private = realpath($this->private);
+        $backend = realpath($expected);
+        foreach ([$expected, $expected . '/src', $expected . '/database', $expected . '/database/migrations'] as $path) {
+            if (is_link($path)) throw new RuntimeException('Activated application path contains a symlink.');
+        }
+        $normalize = static fn (string $path): string => rtrim(str_replace('\\', '/', $path), '/');
+        $expectedCanonical = $normalize($expected);
+        $backendCanonical = $backend === false ? '' : $normalize($backend);
+        $privateCanonical = $private === false ? '' : $normalize($private);
+        $parentCanonical = $backend === false ? '' : $normalize(dirname($backend));
+        if (DIRECTORY_SEPARATOR === '\\') {
+            $expectedCanonical = strtolower($expectedCanonical);
+            $backendCanonical = strtolower($backendCanonical);
+            $privateCanonical = strtolower($privateCanonical);
+            $parentCanonical = strtolower($parentCanonical);
+        }
+        if ($private === false || $backend === false || $backendCanonical !== $expectedCanonical
+            || $parentCanonical !== $privateCanonical || !is_dir($backend)) {
+            throw new RuntimeException('Activated application backend is unsafe or unavailable.');
+        }
+        foreach (['src/MigrationRunner.php', 'src/GymSchema.php', 'database/migrations'] as $relative) {
+            $path = $backend . '/' . $relative;
+            if (!file_exists($path) || is_link($path)) throw new RuntimeException('Activated migration path is unavailable.');
+            $real = realpath($path);
+            if ($real === false || !str_starts_with($real, $backend . DIRECTORY_SEPARATOR)) {
+                throw new RuntimeException('Activated migration path escapes the application backend.');
+            }
+        }
+        return $backend;
+    }
+
+    private function loadCandidateMigrationRunner(string $backend): void
+    {
+        $runner = $backend . '/src/MigrationRunner.php';
+        if (class_exists(MigrationRunner::class, false)) {
+            $loadedFrom = (new ReflectionClass(MigrationRunner::class))->getFileName();
+            if (!is_string($loadedFrom) || realpath($loadedFrom) !== realpath($runner)) {
+                throw new RuntimeException('A non-candidate migration runner is already loaded.');
+            }
+            return;
+        }
+        require $runner;
+        $loadedFrom = (new ReflectionClass(MigrationRunner::class))->getFileName();
+        if (!is_string($loadedFrom) || realpath($loadedFrom) !== realpath($runner)) {
+            throw new RuntimeException('Candidate migration runner could not be verified.');
+        }
+    }
+
     private function hold(): string
     {
         $state = $this->state();
@@ -497,11 +578,11 @@ final class StagingDeployment
         $state = $this->requireStage('backed_up');
         $this->verifyBackup($state);
         if ($this->migrationOverride !== null) {
-            ($this->migrationOverride)($this->private, $this->workspace($state));
+            ($this->migrationOverride)($this->private, $this->candidateBackend($state), 'apply');
         } else {
+            $candidate = $this->candidateBackend($state);
+            $this->loadCandidateMigrationRunner($candidate);
             require_once $this->private . '/backend/src/database.php';
-            require_once $this->private . '/backend/src/GymSchema.php';
-            require_once $this->private . '/backend/src/MigrationRunner.php';
             $runtime = require $this->private . '/config.php';
             $configPath = $this->private . '/migration.php';
             if (!is_file($configPath)) throw new RuntimeException('Private migration configuration is missing.');
@@ -516,7 +597,6 @@ final class StagingDeployment
                 || $runtime['GYM_DB_DSN'] !== $operator['GYM_DB_DSN'] || $runtime['GYM_DB_USER'] === $operator['GYM_DB_USER']) {
                 throw new RuntimeException('Runtime and migration database users must be separate.');
             }
-            $candidate = $this->workspace($state) . '/gym-private/backend';
             $db = database($configPath);
             self::assertConnectedStagingDatabase($db);
             $tables = MigrationRunner::tablesFromFile($candidate . '/src/GymSchema.php');
@@ -616,23 +696,23 @@ final class StagingDeployment
         }
         $state['stage'] = 'healthchecking';
         $this->saveState($state);
+        $backend = $this->activatedBackend();
         foreach ([$this->web . '/index.html', $this->web . '/api/index.php', $this->web . '/assets',
-            $this->private . '/backend/public/index.php', $this->private . '/backend/src/MigrationRunner.php',
+            $backend . '/public/index.php', $backend . '/src/MigrationRunner.php',
             $this->private . '/deployment/DeploymentGate.php', $this->private . '/deployment/DeploymentAuthenticator.php',
             $this->private . '/deployment/DeploymentRequestRouter.php'] as $path) {
             if (!file_exists($path) || is_link($path)) throw new RuntimeException('Required application health path is unavailable.');
         }
-        $apiSource = file_get_contents($this->private . '/backend/public/index.php');
+        $apiSource = file_get_contents($backend . '/public/index.php');
         if (!is_string($apiSource) || !str_contains($apiSource, "'/api/auth/session' => 'GET'")
             || !str_contains($apiSource, "'/api/members' => 'GET'")) {
             throw new RuntimeException('Critical application API routes are missing.');
         }
         if ($this->migrationOverride !== null) {
-            ($this->migrationOverride)($this->private, $this->private . '/backend', 'verify');
+            ($this->migrationOverride)($this->private, $backend, 'verify');
         } else {
+            $this->loadCandidateMigrationRunner($backend);
             require_once $this->private . '/backend/src/database.php';
-            require_once $this->private . '/backend/src/GymSchema.php';
-            require_once $this->private . '/backend/src/MigrationRunner.php';
             $runtime = require $this->private . '/config.php';
             if (!is_array($runtime)) throw new RuntimeException('Staging database configuration is invalid.');
             self::assertStagingDatabaseDsn($runtime['GYM_DB_DSN'] ?? null);
@@ -649,8 +729,8 @@ final class StagingDeployment
             }
             $db = database($migrationPath);
             self::assertConnectedStagingDatabase($db);
-            $tables = MigrationRunner::tablesFromFile($this->private . '/backend/src/GymSchema.php');
-            (new MigrationRunner($db, $tables))->run($this->private . '/backend', 'verify');
+            $tables = MigrationRunner::tablesFromFile($backend . '/src/GymSchema.php');
+            (new MigrationRunner($db, $tables))->run($backend, 'verify');
         }
         $state['stage'] = 'healthy';
         $state['healthCheckedAt'] = gmdate(DATE_ATOM);

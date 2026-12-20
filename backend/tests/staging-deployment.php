@@ -5,7 +5,6 @@ require __DIR__ . '/../deploy/shared-hosting/infrastructure/DeploymentGate.php';
 require __DIR__ . '/../src/GymSchema.php';
 require __DIR__ . '/../deploy/shared-hosting/infrastructure/DeploymentAuthenticator.php';
 require __DIR__ . '/../deploy/shared-hosting/infrastructure/StagingDeployment.php';
-require __DIR__ . '/../src/MigrationRunner.php';
 
 function check(bool $condition, string $message): void
 {
@@ -36,6 +35,8 @@ $private = $root . '/gym-private';
 $web = $root . '/public_html';
 $backupDirectory = $private . '/backups';
 mkdir($private . '/backend/database/migrations', 0700, true);
+mkdir($private . '/backend/src', 0700, true);
+mkdir($private . '/backend/public', 0700, true);
 mkdir($private . '/deployment', 0700, true);
 foreach (['DeploymentGate.php', 'DeploymentAuthenticator.php', 'StagingDeployment.php', 'DeploymentRequestRouter.php'] as $infrastructureFile) {
     copy(__DIR__ . '/../deploy/shared-hosting/infrastructure/' . $infrastructureFile,
@@ -46,6 +47,8 @@ mkdir($backupDirectory, 0700, true);
 mkdir($web . '/assets', 0700, true);
 mkdir($web . '/api', 0700, true);
 file_put_contents($private . '/backend/database/migrations/001_fixture.sql', 'CREATE TABLE fixture (id INT);');
+file_put_contents($private . '/backend/src/GymSchema.php', "<?php final class OldSchemaFixture {}\n");
+file_put_contents($private . '/backend/public/index.php', "<?php '/api/auth/session' => 'GET'; '/api/members' => 'GET';");
 file_put_contents($web . '/.htaccess', "Options -Indexes\nRewriteEngine On\n");
 file_put_contents($web . '/index.html', 'old index');
 file_put_contents($web . '/assets/old-asset.js', 'old asset');
@@ -55,6 +58,13 @@ file_put_contents($web . '/members-import-template.csv', 'old csv');
 putenv('GYM_DEPLOYMENT_TEST=1');
 putenv('GYM_DEPLOY_HMAC_KEY=' . str_repeat('K', 64));
 putenv('GYM_BACKUP_DIR=' . $backupDirectory);
+
+function callPrivate(object $target, string $method, array $arguments): mixed
+{
+    $reflection = new ReflectionMethod($target, $method);
+    $reflection->setAccessible(true);
+    return $reflection->invokeArgs($target, $arguments);
+}
 
 try {
     $nonceDir = $root . '/nonces';
@@ -73,7 +83,75 @@ try {
     $homeSig = DeploymentAuthenticator::signature($timestamp, $homeId, '', str_repeat('K', 64), 'GET', '/');
     check(DeploymentAuthenticator::verifyAndConsume($timestamp, $homeId, $homeSig, '', str_repeat('K', 64), $nonceDir, time(), 'GET', '/'), 'signed homepage probe was rejected');
     check(!DeploymentAuthenticator::verifyAndConsume($timestamp, bin2hex(random_bytes(16)), $homeSig, '', str_repeat('K', 64), $nonceDir, time(), 'GET', '/api/any'), 'HMAC was accepted for an arbitrary route');
-    check(MigrationRunner::tablesFromFile(__DIR__ . '/../src/GymSchema.php') === GymSchema::TABLES, 'migration schema parser differs from the declared table list');
+
+    // Exercise candidate resolution and runner loading without a database or ZIP extension.
+    $candidateWorkspace = $private . '/updates/release-' . bin2hex(random_bytes(12));
+    $candidateBackend = $candidateWorkspace . '/gym-private/backend';
+    mkdir($candidateBackend . '/src', 0700, true);
+    mkdir($candidateBackend . '/database/migrations', 0700, true);
+    file_put_contents($candidateBackend . '/src/GymSchema.php', "<?php final class CandidateSchemaFixture {}\n");
+    file_put_contents($candidateBackend . '/database/migrations/001_fixture.sql', 'fixture');
+    $candidateMarker = $root . '/candidate-runner-used';
+    file_put_contents($candidateBackend . '/src/MigrationRunner.php', "<?php final class MigrationRunner { public static function probe(string \$path): void { file_put_contents(\$path, __FILE__); } }\n");
+    check(!is_file($private . '/backend/src/MigrationRunner.php'), 'fixture unexpectedly has a live MigrationRunner');
+    $deploymentForCandidate = new StagingDeployment($private, $web, static fn (): string => '', static function (): void {});
+    $candidateState = ['workspace' => basename($candidateWorkspace)];
+    $resolvedCandidate = callPrivate($deploymentForCandidate, 'candidateBackend', [$candidateState]);
+    check($resolvedCandidate === realpath($candidateBackend), 'candidate backend path did not resolve inside private workspace');
+    callPrivate($deploymentForCandidate, 'loadCandidateMigrationRunner', [$resolvedCandidate]);
+    MigrationRunner::probe($candidateMarker);
+    check(file_get_contents($candidateMarker) === realpath($candidateBackend . '/src/MigrationRunner.php'),
+        'candidate MigrationRunner was not actually loaded and invoked');
+
+    $missingState = ['workspace' => basename($candidateWorkspace)];
+    unlink($candidateBackend . '/src/MigrationRunner.php');
+    try { callPrivate($deploymentForCandidate, 'candidateBackend', [$missingState]); throw new RuntimeException('missing candidate runner was accepted'); }
+    catch (RuntimeException $error) { check(str_contains($error->getMessage(), 'unavailable'), 'missing runner was rejected for an unrelated reason'); }
+    $outsideRunner = $root . '/outside-MigrationRunner.php';
+    file_put_contents($outsideRunner, "<?php final class OutsideRunnerFixture {}\n");
+    if (@symlink($outsideRunner, $candidateBackend . '/src/MigrationRunner.php')) {
+        try { callPrivate($deploymentForCandidate, 'candidateBackend', [$missingState]); throw new RuntimeException('symlinked candidate runner was accepted'); }
+        catch (RuntimeException $error) { check(str_contains($error->getMessage(), 'symlink'), 'symlinked runner was rejected for an unrelated reason'); }
+        unlink($candidateBackend . '/src/MigrationRunner.php');
+    } else {
+        echo "Symlink-specific candidate path test skipped (symlink creation unavailable).\n";
+    }
+    // A symlinked parent directory pointing outside is independently rejected.
+    $savedSrc = $candidateBackend . '/src-saved';
+    rename($candidateBackend . '/src', $savedSrc);
+    if (@symlink($root, $candidateBackend . '/src')) {
+        try { callPrivate($deploymentForCandidate, 'candidateBackend', [$missingState]); throw new RuntimeException('out-of-workspace candidate source was accepted'); }
+        catch (RuntimeException $error) { check(str_contains($error->getMessage(), 'symlink'), 'out-of-workspace source was rejected for an unrelated reason'); }
+        unlink($candidateBackend . '/src');
+    } else {
+        echo "Out-of-workspace symlink test skipped (directory symlink creation unavailable).\n";
+    }
+    rename($savedSrc, $candidateBackend . '/src');
+
+    // A separate PHP process simulates a runner already loaded from another release.
+    $collisionScript = $root . '/runner-collision.php';
+    $deploymentSource = realpath(__DIR__ . '/../deploy/shared-hosting/infrastructure/StagingDeployment.php');
+    $gateSource = realpath(__DIR__ . '/../deploy/shared-hosting/infrastructure/DeploymentGate.php');
+    $collisionSource = "<?php\nrequire " . var_export($gateSource, true) . ";\nrequire " . var_export($deploymentSource, true) . ";\nclass MigrationRunner {}\ntry { callPrivate(new StagingDeployment(" . var_export($private, true) . ', ' . var_export($web, true) . "), 'loadCandidateMigrationRunner', [" . var_export($resolvedCandidate, true) . "]); exit(2); } catch (RuntimeException \$e) { exit(str_contains(\$e->getMessage(), 'already loaded') ? 0 : 3); }\nfunction callPrivate(object \$o, string \$m, array \$a): mixed { \$r = new ReflectionMethod(\$o, \$m); \$r->setAccessible(true); return \$r->invokeArgs(\$o, \$a); }\n";
+    file_put_contents($collisionScript, $collisionSource);
+    exec(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg($collisionScript) . ' 2>&1', $collisionOutput, $collisionStatus);
+    check($collisionStatus === 0, 'a runner loaded from another release was silently accepted: ' . implode("\n", $collisionOutput));
+
+    // A fresh PHP process loads the same fixture runner from the activated live backend.
+    $liveRunner = $private . '/backend/src/MigrationRunner.php';
+    $liveMarker = $root . '/live-runner-used';
+    file_put_contents($liveRunner, "<?php final class MigrationRunner { public static function probe(string \$path): void { file_put_contents(\$path, __FILE__); } }\n");
+    $liveScript = $root . '/live-runner.php';
+    $liveSource = "<?php\nrequire " . var_export($gateSource, true) . ";\nrequire " . var_export($deploymentSource, true) . ";\nfunction callPrivate(object \$o, string \$m, array \$a = []): mixed { \$r = new ReflectionMethod(\$o, \$m); \$r->setAccessible(true); return \$r->invokeArgs(\$o, \$a); }\n\$d = new StagingDeployment(" . var_export($private, true) . ', ' . var_export($web, true) . ");\n\$backend = callPrivate(\$d, 'activatedBackend');\ncallPrivate(\$d, 'loadCandidateMigrationRunner', [\$backend]);\nMigrationRunner::probe(" . var_export($liveMarker, true) . ");\n";
+    file_put_contents($liveScript, $liveSource);
+    exec(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg($liveScript) . ' 2>&1', $liveOutput, $liveStatus);
+    check($liveStatus === 0 && file_get_contents($liveMarker) === realpath($liveRunner),
+        'fresh health process did not load and invoke the activated live MigrationRunner: ' . implode("\n", $liveOutput));
+    unlink($liveRunner);
+
+    try { callPrivate($deploymentForCandidate, 'candidateBackend', [['workspace' => '../outside']]); throw new RuntimeException('out-of-workspace deployment state was accepted'); }
+    catch (RuntimeException $error) { check(str_contains($error->getMessage(), 'state'), 'workspace escape was rejected for an unrelated reason'); }
+
     StagingDeployment::assertStagingDatabaseDsn('mysql:host=localhost;dbname=aakashsh_gym_staging;charset=utf8mb4');
     foreach ([
         'mysql:host=production.example;dbname=aakashsh_gym_staging;charset=utf8mb4',
@@ -127,6 +205,7 @@ try {
             'gym-private/backend/bin/migrate.php' => '<?php',
             'gym-private/backend/public/index.php' => "<?php '/api/auth/session' => 'GET'; '/api/members' => 'GET';",
             'gym-private/backend/database/migrations/001_fixture.sql' => 'CREATE TABLE fixture (id INT);',
+            'gym-private/backend/database/migrations/002_schema_change.sql' => 'ALTER TABLE fixture ADD COLUMN changed INT;',
             'public_html/index.html' => 'new index',
             'public_html/assets/index-abcd1234.js' => 'new asset',
             'public_html/api/index.php' => 'new api',
@@ -173,7 +252,11 @@ try {
             file_put_contents($path, 'verified fixture backup');
             return $path;
         };
-        $migrate = static function () use (&$failMigration): void {
+        $migrate = static function (string $private, string $backend, string $mode) use (&$failMigration): void {
+            check(str_contains(str_replace('\\', '/', $backend), '/updates/release-') && is_file($backend . '/src/MigrationRunner.php')
+                && is_file($backend . '/src/GymSchema.php') && is_dir($backend . '/database/migrations'),
+                'migration phase did not receive the validated candidate backend');
+            check($mode === 'apply', 'migration phase used the wrong mode');
             if ($failMigration) throw new RuntimeException('fixture migration failure');
         };
         $deployment = new StagingDeployment($private, $web, $backup, $migrate);
@@ -227,7 +310,11 @@ try {
         check(request($deployment, ['action' => 'migrate'])[0] === 409, 'changed backup digest was accepted');
         check($migrationCalls === $callsBeforeTamperedBackup, 'migration ran before backup digest verification');
         file_put_contents($backupPath, $backupContents);
-        $migrate = static function () use (&$failMigration): void {
+        $migrate = static function (string $private, string $backend, string $mode) use (&$failMigration): void {
+            check($backend === realpath($private . '/backend') && is_file($backend . '/src/MigrationRunner.php')
+                && is_file($backend . '/src/GymSchema.php') && is_dir($backend . '/database/migrations'),
+                'health phase did not receive the validated activated live backend');
+            check($mode === 'apply', 'migration retry used the wrong mode');
             if ($failMigration) throw new RuntimeException('fixture migration failure');
         };
         check(request($deployment, ['action' => 'migrate'])[0] === 409, 'migration failure was not reported');
@@ -239,6 +326,14 @@ try {
         check(responseState(request($deployment, ['action' => 'activate'])) === 'activated', 'release activation failed');
         check(responseState(request($deployment, ['action' => 'activate'])) === 'activated', 'replayed successful activation phase was not idempotent');
         check(file_get_contents($web . '/index.html') === 'new index', 'new release was not switched into place');
+        $migrate = static function (string $private, string $backend, string $mode) use (&$failMigration): void {
+            check($backend === realpath($private . '/backend') && is_file($backend . '/src/MigrationRunner.php')
+                && is_file($backend . '/src/GymSchema.php') && is_dir($backend . '/database/migrations'),
+                'health phase did not receive the validated activated live backend');
+            check($mode === 'verify', 'health phase used the wrong mode');
+            if ($failMigration) throw new RuntimeException('fixture migration failure');
+        };
+        $deployment = new StagingDeployment($private, $web, $backup, $migrate);
         $failMigration = true;
         check(request($deployment, ['action' => 'health'])[0] === 409, 'health failure was not reported');
         check(is_file($private . '/updates/maintenance'), 'health failure cleared maintenance');
@@ -247,6 +342,8 @@ try {
         check(responseState(request($deployment, ['action' => 'health'])) === 'healthy', 'deployment health phase could not recover');
         check(responseState(request($deployment, ['action' => 'health'])) === 'healthy', 'replayed successful health phase was not idempotent');
         $completeState = json_decode((string) file_get_contents($private . '/updates/deployment.json'), true);
+        check(($completeState['schemaChanges'] ?? null) === true && ($completeState['codeRollback'] ?? null) === false,
+            'schema-changing activation did not disable code rollback');
         file_put_contents($private . '/updates/maintenance-pending', $completeState['workspace'] . "\n");
         check(DeploymentGate::shared($private) === false, 'pending maintenance did not block new requests');
         check(responseState(request($deployment, ['action' => 'open'])) === 'complete', 'verified release did not open');
@@ -254,6 +351,25 @@ try {
         check(!is_file($private . '/updates/maintenance') && !is_file($private . '/updates/maintenance-pending')
             && !str_contains(file_get_contents($web . '/.htaccess'), 'R=503'), 'successful open left maintenance active');
         check(count(glob($private . '/updates/release-*/previous/index.html')) === 1, 'previous release was not retained');
+
+        // Reapply an identical migration set as a code-only release and assert rollback remains allowed.
+        $codeArchiveName = 'aa-health-club-update-CodeOnly8-cpanel.zip';
+        $codeArchive = $private . '/inbox/' . $codeArchiveName;
+        check(copy($archivePath, $codeArchive), 'could not copy code-only fixture package');
+        file_put_contents($codeArchive . '.sha256', hash_file('sha256', $codeArchive) . '  ' . $codeArchiveName . "\n");
+        $nextRevision = str_repeat('b', 40);
+        $codePrepare = request($deployment, ['action' => 'prepare', 'archive' => $codeArchiveName,
+            'sha256' => hash_file('sha256', $codeArchive), 'revision' => $nextRevision, 'sourceRevision' => $nextRevision]);
+        check(responseState($codePrepare) === 'prepared', 'code-only fixture release was not prepared');
+        $migrate = static function (string $private, string $backend, string $mode): void {};
+        $deployment = new StagingDeployment($private, $web, $backup, $migrate);
+        foreach (['hold' => 'held', 'backup' => 'backed_up', 'migrate' => 'migrated', 'activate' => 'activated'] as $action => $expected) {
+            check(responseState(request($deployment, ['action' => $action, 'revision' => $nextRevision])) === $expected,
+                'code-only release phase failed: ' . $action);
+        }
+        $codeOnlyState = json_decode((string) file_get_contents($private . '/updates/deployment.json'), true);
+        check(($codeOnlyState['schemaChanges'] ?? null) === false && ($codeOnlyState['codeRollback'] ?? null) === true,
+            'code-only activation did not preserve code rollback eligibility');
         echo "HMAC, replay, concurrency, failure recovery, unsafe ZIP, production-path and state-machine tests passed.\n";
     }
 } finally {
