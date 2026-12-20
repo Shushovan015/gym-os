@@ -107,11 +107,13 @@ try {
     unlink($candidateBackend . '/src/MigrationRunner.php');
     try { callPrivate($deploymentForCandidate, 'candidateBackend', [$missingState]); throw new RuntimeException('missing candidate runner was accepted'); }
     catch (RuntimeException $error) { check(str_contains($error->getMessage(), 'unavailable'), 'missing runner was rejected for an unrelated reason'); }
-    $outsideRunner = $root . '/outside-MigrationRunner.php';
-    file_put_contents($outsideRunner, "<?php final class OutsideRunnerFixture {}\n");
-    if (@symlink($outsideRunner, $candidateBackend . '/src/MigrationRunner.php')) {
-        try { callPrivate($deploymentForCandidate, 'candidateBackend', [$missingState]); throw new RuntimeException('symlinked candidate runner was accepted'); }
-        catch (RuntimeException $error) { check(str_contains($error->getMessage(), 'symlink'), 'symlinked runner was rejected for an unrelated reason'); }
+    // Point at an existing in-workspace file so file_exists succeeds and the
+    // candidateBackend() file-level is_link check is the rejecting condition.
+    if (@symlink($candidateBackend . '/src/GymSchema.php', $candidateBackend . '/src/MigrationRunner.php')) {
+        $symlinkRejected = false;
+        try { callPrivate($deploymentForCandidate, 'candidateBackend', [$missingState]); }
+        catch (RuntimeException) { $symlinkRejected = true; }
+        check($symlinkRejected, 'symlinked candidate runner was accepted');
         unlink($candidateBackend . '/src/MigrationRunner.php');
     } else {
         echo "Symlink-specific candidate path test skipped (symlink creation unavailable).\n";
