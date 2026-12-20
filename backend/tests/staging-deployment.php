@@ -313,9 +313,12 @@ try {
         check($migrationCalls === $callsBeforeTamperedBackup, 'migration ran before backup digest verification');
         file_put_contents($backupPath, $backupContents);
         $migrate = static function (string $private, string $backend, string $mode) use (&$failMigration): void {
-            check($backend === realpath($private . '/backend') && is_file($backend . '/src/MigrationRunner.php')
+            $normalizedBackend = str_replace('\\', '/', $backend);
+            $normalizedUpdates = rtrim(str_replace('\\', '/', (string) realpath($private . '/updates')), '/');
+            check(preg_match('~^' . preg_quote($normalizedUpdates, '~') . '/release-[a-f0-9]{24}/gym-private/backend$~D', $normalizedBackend) === 1
+                && is_file($backend . '/src/MigrationRunner.php')
                 && is_file($backend . '/src/GymSchema.php') && is_dir($backend . '/database/migrations'),
-                'health phase did not receive the validated activated live backend');
+                'migration phase did not receive the validated workspace candidate backend');
             check($mode === 'apply', 'migration retry used the wrong mode');
             if ($failMigration) throw new RuntimeException('fixture migration failure');
         };
