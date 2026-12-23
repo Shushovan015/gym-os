@@ -9,6 +9,7 @@ require __DIR__ . '/../src/MemberPhotos.php';
 require __DIR__ . '/../src/HistoricalDocuments.php';
 require __DIR__ . '/../src/MembershipFees.php';
 require __DIR__ . '/../src/MembershipFeeSchedule.php';
+require __DIR__ . '/../src/InvoiceNumbers.php';
 require __DIR__ . '/../src/MembershipBilling.php';
 require __DIR__ . '/../src/Stock.php';
 require __DIR__ . '/../src/Catalog.php';
@@ -116,6 +117,7 @@ $routes = [
     '/api/studio/proshop/save' => 'POST',
     '/api/studio/footer/save' => 'POST',
     '/api/billing/attempt' => 'GET',
+    '/api/billing/next-number' => 'GET',
     '/api/billing/attempt/change' => 'POST',
     '/api/invoices/email' => 'GET',
     '/api/invoices/email/send' => 'POST',
@@ -359,6 +361,14 @@ try {
     if ($path === '/api/studio/media/upload') {
         [$status, $result] = (new ProductMedia($db))->upload($_FILES['photo'] ?? null, $user['id'], 'studio.image.upload');
         respond($status, $result);
+    }
+    if ($path === '/api/billing/next-number') {
+        $method = $_GET['paymentMethod'] ?? null;
+        if (!is_string($method) || !in_array($method, InvoiceNumbers::METHODS, true)) {
+            respond(422, ['error' => 'Select a valid payment method.']);
+        }
+        respond(200, ['billNumber' => InvoiceNumbers::preview($db, $method),
+            'billNumberType' => InvoiceNumbers::typeForMethod($method)]);
     }
     if ($path === '/api/billing/attempt') {
         [$status, $result] = (new BillingAttempts($db))->retrieve($user['id']);

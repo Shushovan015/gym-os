@@ -187,7 +187,7 @@ switch ($mode) {
             $query->execute([$member]);
             $result[$name] = (int) $query->fetchColumn();
         }
-        $result['next_number'] = (int) $db->query('SELECT next_number FROM invoice_number_sequences WHERE id = 1')->fetchColumn();
+        $result['next_number'] = (int) $db->query('SELECT next_number FROM invoice_number_sequences WHERE bill_number_type = "cash"')->fetchColumn();
         $query = $db->prepare('SELECT payment_status, payment_due_date FROM members WHERE id = ?');
         $query->execute([$member]);
         $result['member'] = $query->fetch(PDO::FETCH_ASSOC);

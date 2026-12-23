@@ -185,7 +185,7 @@ final class MembershipBilling
             !is_int($member) || $member < 1 || !is_array($ids) || !array_is_list($ids) || count($ids) < 1 || count($ids) > 120 ||
             ($amount !== null && (!is_int($amount) || $amount < 1 || $amount > self::MAX_AMOUNT)) ||
             ($expectedTotal !== null && (!is_int($expectedTotal) || $expectedTotal < 1 || $expectedTotal > self::MAX_AMOUNT)) ||
-            !in_array($method, ['cash','card','bank_transfer','digital_wallet','other'], true) ||
+            !in_array($method, InvoiceNumbers::METHODS, true) ||
             ($date !== null && (!is_string($date) || !preg_match('/^([1-9][0-9]{3})-([0-9]{2})-([0-9]{2})$/D', $date, $parts) ||
                 !checkdate((int) $parts[2], (int) $parts[3], (int) $parts[1]))) ||
             ($reference !== null && (!is_string($reference) || strlen($reference) > 255)) ||
@@ -258,7 +258,7 @@ final class MembershipBilling
             throw new DomainException('All selected fee periods must belong to the member.');
         }
         usort($fees, static fn (array $a, array $b): int => $a['billing_month'] <=> $b['billing_month']);
-        $settings = $this->db->query('SELECT currency_code, tax_enabled, tax_label, tax_rate_basis_points, invoice_start_number
+        $settings = $this->db->query('SELECT currency_code, tax_enabled, tax_label, tax_rate_basis_points, cash_bill_number, mobile_banking_bill_number
             FROM admin_settings WHERE id = 1 LOCK IN SHARE MODE')->fetch(PDO::FETCH_ASSOC);
         if (!$settings) {
             throw new RuntimeException('Billing settings are missing.');
@@ -281,13 +281,14 @@ final class MembershipBilling
         if ($expectedTotal !== null && $total !== $expectedTotal) {
             throw new DomainException('The fee balance or tax changed. Close the bill and reload the fee periods before collecting payment.');
         }
-        $number = InvoiceNumbers::allocate($this->db, (int) $settings['invoice_start_number']);
+        $type = InvoiceNumbers::typeForMethod($method);
+        $number = InvoiceNumbers::allocate($this->db, $method, (int) $settings[InvoiceNumbers::settingsField($type)]);
         $this->db->prepare("INSERT INTO invoices (
-            invoice_number, member_ref, customer_name, customer_phone, customer_email, billing_date, due_date,
+            invoice_number, bill_number_type, member_ref, customer_name, customer_phone, customer_email, billing_date, due_date,
             invoice_status, payment_status, currency_code, subtotal_minor, tax_minor, total_minor, paid_minor,
             tax_enabled, tax_label, tax_rate_basis_points, notes, created_by, updated_by
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, 'issued', 'paid', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
-            ->execute([$number, $member, $profile['full_name'], $profile['phone'], $profile['email'], $today, $today,
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'issued', 'paid', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+            ->execute([$number, $type, $member, $profile['full_name'], $profile['phone'], $profile['email'], $today, $today,
                 $settings['currency_code'], $subtotal, $tax, $total, $total, $settings['tax_enabled'], $settings['tax_label'],
                 $settings['tax_rate_basis_points'], $notes, $actor, $actor]);
         $invoice = (int) $this->db->lastInsertId();

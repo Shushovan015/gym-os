@@ -84,6 +84,7 @@ type AttemptResult = { invoice_id: number; invoice_number?: string; invoice_stat
 type RecoveredAttempt = { key: string; path: string; status: "pending" | "committed"; result: AttemptResult | null };
 const paymentMethods: Array<{ value: PaymentMethod; label: string }> = [
   { value: "cash", label: "Cash" },
+  { value: "mobile_banking", label: "Mobile Banking" },
   { value: "card", label: "Card" },
   { value: "bank_transfer", label: "Bank transfer" },
   { value: "digital_wallet", label: "Digital wallet" },
@@ -141,7 +142,6 @@ export default function AdminBilling() {
   const [page, setPage] = useState(1);
   const [createOpen, setCreateOpen] = useState(false);
   const [createError, setCreateError] = useState("");
-  const billNumber = useNextBillNumber(createOpen && !usePhpApi);
   const [pendingAttempt, setPendingAttempt] = useState<BillingAttempt | null>(null);
   const [balanceAttempt, setBalanceAttempt] = useState<BillingAttempt | null>(null);
   const [balanceError, setBalanceError] = useState("");
@@ -192,6 +192,7 @@ export default function AdminBilling() {
   const [paymentAmount, setPaymentAmount] = useState("0");
   const [paymentTouched, setPaymentTouched] = useState(false);
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>("cash");
+  const billNumber = useNextBillNumber(createOpen, paymentMethod);
   const submittingFee = useRef(false);
   const [saving, setSaving] = useState(false);
   const [lineType, setLineType] = useState<DraftLine["itemType"] | "membership_fee_collection">("membership_fee_collection");
@@ -1333,7 +1334,7 @@ export default function AdminBilling() {
               maxLength={16}
               disabled
               value={billNumber.value}
-              placeholder={usePhpApi ? "Assigned when issued" : billNumber.loading ? "Loading next number..." : "Bill number"}
+              placeholder={billNumber.loading ? "Loading next number..." : "Bill number"}
             />
           </AdminField>
           <section>
@@ -1789,7 +1790,7 @@ export default function AdminBilling() {
               </AdminField>
             ) : null}
             <AdminField label="How did they pay?">
-              <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
                 {paymentMethods.map((method) => (
                   <button
                     key={method.value}

@@ -33,7 +33,7 @@ final class LegacySqlImport
         $this->db->beginTransaction();
         try {
             $this->db->query('SELECT id FROM member_write_lock WHERE id = 1 FOR UPDATE')->fetchColumn();
-            $next = (int) $this->db->query('SELECT next_number FROM invoice_number_sequences WHERE id = 1 FOR UPDATE')->fetchColumn();
+            $next = (int) max($this->db->query('SELECT next_number FROM invoice_number_sequences ORDER BY bill_number_type FOR UPDATE')->fetchAll(PDO::FETCH_COLUMN) ?: [0]);
             if ($next < 1) throw new RuntimeException('Invoice numbering is unavailable.');
             $find = $this->db->prepare('SELECT fingerprint, member_id, review_reason FROM legacy_sql_evidence WHERE entity = ? AND legacy_id = ?');
             $insert = $this->db->prepare('INSERT INTO legacy_sql_evidence
@@ -83,7 +83,7 @@ final class LegacySqlImport
             if ($dryRun) {
                 $this->db->rollBack();
             } else {
-                $this->db->prepare('UPDATE invoice_number_sequences SET next_number = GREATEST(next_number, ?) WHERE id = 1')->execute([$next]);
+                $this->db->prepare('UPDATE invoice_number_sequences SET next_number = GREATEST(next_number, ?)')->execute([$next]);
                 audit($this->db, 'admin.legacy_sql.import', $actor);
                 $this->db->commit();
             }

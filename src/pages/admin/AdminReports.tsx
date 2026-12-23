@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useState } from "react";
-import { Banknote, Boxes, Download, ReceiptText, ShoppingCart, Users } from "lucide-react";
+import { Banknote, Boxes, Download, ReceiptText, ShoppingCart, Smartphone, Users } from "lucide-react";
 import { supabase } from "@src/Client/supabase";
 import { phpGet, usePhpApi } from "@src/Client/phpApi";
 import { fetchAllPages } from "@src/utils/fetchAllPages";
 import { formatMoney } from "@src/features/billing/currency";
 import type { InvoiceItemRow, InvoiceRow, PaymentMethod } from "@src/features/billing/types";
+import { billNumberTypeForMethod, summarizePayments } from "@src/features/billing/billNumbering";
 import type { InventoryProduct, InventoryVariant } from "@src/features/inventory/types";
 import type { AdminSettings, MemberRow } from "./adminTypes";
 import { adToBsString, bsStringToAdDate, defaultAdminSettings, getNepalTodayAdDate, statusLabel } from "./adminUtils";
@@ -68,12 +69,69 @@ function Breakdown({ title, rows, currency }: { title: string; rows: Array<{ lab
   );
 }
 
+
+type PaymentView = "cash" | "mobile_banking" | "combined";
+type PaymentTransaction = PaymentRow & { invoice_number: string | null; bill_number_type: string; customer_name: string };
+function PaymentReportSection({ view, setView, summary, transactions, currency, monthLabel }: {
+  view: PaymentView; setView: (view: PaymentView) => void;
+  summary: ReturnType<typeof summarizePayments>; transactions: PaymentTransaction[];
+  currency: string; monthLabel: string;
+}) {
+  const rows = transactions.filter((row) => view === "combined" || billNumberTypeForMethod(row.payment_method) === view);
+  const active = view === "cash" ? summary.cash : view === "mobile_banking" ? summary.mobileBanking : summary.combined;
+  const views: Array<{ value: PaymentView; label: string }> = [
+    { value: "cash", label: "Cash Report" },
+    { value: "mobile_banking", label: "Mobile Banking Report" },
+    { value: "combined", label: "Combined Report" },
+  ];
+  return <>
+    <div className="flex flex-wrap gap-2">
+      {views.map((item) => (
+        <button key={item.value} type="button" onClick={() => setView(item.value)}
+          className={`rounded-lg border px-4 py-2 text-sm font-bold ${view === item.value ? "border-amber-400 bg-amber-400/10 text-white" : "border-slate-800 text-slate-400"}`}>
+          {item.label}
+        </button>
+      ))}
+    </div>
+    <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+      <AdminMetricCard label="Transactions" value={active.count} icon={ReceiptText}/>
+      <AdminMetricCard label="Total collection" value={formatMoney(active.total, currency)} icon={Banknote} tone="success"/>
+      <AdminMetricCard label="Cash subtotal" value={formatMoney(summary.cash.total, currency)} icon={Banknote}/>
+      <AdminMetricCard label="Mobile banking subtotal" value={formatMoney(summary.mobileBanking.total, currency)} icon={Smartphone}/>
+    </div>
+    <AdminCard>
+      <h2 className="text-lg font-black text-white">{views.find((item) => item.value === view)?.label} — {monthLabel}</h2>
+      <div className="mt-4 overflow-x-auto">
+        <table className="w-full text-left text-sm">
+          <thead className="text-slate-500"><tr className="border-b border-slate-800">
+            <th className="py-2">Date</th><th>Bill Number</th><th>Customer</th><th>Payment Method</th><th className="text-right">Amount</th>
+          </tr></thead>
+          <tbody>{rows.map((row) => (
+            <tr key={row.id} className="border-b border-slate-800/60">
+              <td className="py-2.5 text-white">{adToBsString(row.payment_date)}</td>
+              <td>{row.invoice_number ?? "—"}</td>
+              <td>{row.customer_name}</td>
+              <td>{row.is_reversal ? "Reversal · " : ""}{statusLabel(row.payment_method)}</td>
+              <td className="text-right font-semibold">{formatMoney(row.is_reversal ? -row.amount_minor : row.amount_minor, currency)}</td>
+            </tr>))}
+          </tbody>
+          <tfoot><tr className="font-black text-white"><td className="pt-3" colSpan={3}>TOTAL ({active.count} transactions)</td>
+            <td className="pt-3">{view === "combined" ? `Cash ${formatMoney(summary.cash.total, currency)} · Mobile ${formatMoney(summary.mobileBanking.total, currency)}` : ""}</td>
+            <td className="pt-3 text-right">{formatMoney(active.total, currency)}</td></tr></tfoot>
+        </table>
+        {!rows.length ? <p className="py-4 text-sm text-slate-500">No transactions in this month.</p> : null}
+      </div>
+    </AdminCard>
+  </>;
+}
+
 export default function AdminReports() {
   const todayAd = getNepalTodayAdDate();
   const currentBsDate = adToBsString(todayAd);
   const currentMonth = currentBsDate.slice(0, 7);
   const [month, setMonth] = useState(currentMonth);
-  const [reportType, setReportType] = useState<"fees" | "products">("fees");
+  const [reportType, setReportType] = useState<"fees" | "products" | "payments">("fees");
+  const [paymentView, setPaymentView] = useState<"cash" | "mobile_banking" | "combined">("combined");
   const [selectedProductDate, setSelectedProductDate] = useState<string | null>(null);
   const [productDetailPage, setProductDetailPage] = useState(1);
   const [loading, setLoading] = useState(true);
@@ -231,7 +289,16 @@ export default function AdminReports() {
     });
     const currentStockCost = sum(variants.map((variant) => variant.current_quantity * (variant.cost_price_minor ?? productById.get(variant.product_id)?.cost_price_minor ?? 0)));
 
+    const paymentSummary = summarizePayments(monthPayments);
+    const paymentTransactions = monthPayments.map((payment) => {
+      const invoice = invoiceById.get(payment.invoice_id);
+      return { ...payment, invoice_number: invoice?.invoice_number ?? null,
+        bill_number_type: invoice?.bill_number_type ?? billNumberTypeForMethod(payment.payment_method),
+        customer_name: invoice?.customer_name ?? "" };
+    });
     return {
+      paymentSummary,
+      paymentTransactions,
       collected: sum(membershipPayments.map((payment) => payment.is_reversal ? -payment.amount_minor : payment.amount_minor)),
       feePaymentCount: membershipPayments.filter((payment) => !payment.is_reversal).length,
       billed: sum(monthInvoices.map((invoice) => invoice.total_minor)),
@@ -266,17 +333,18 @@ export default function AdminReports() {
 
   return (
     <div className="space-y-6">
-      <AdminPageHeader eyebrow="Analytics" title="Monthly reports" description="Choose a Nepali (BS) month. The current month includes only dates up to today." actions={<><label className="text-xs font-semibold text-slate-400">Nepali month (BS)<div className="mt-1"><AdminBsMonthInput value={month} max={currentMonth} onChange={(value) => { setMonth(value); setSelectedProductDate(null); }} /></div></label><AdminButton variant="primary" onClick={() => window.print()}><Download className="h-4 w-4"/>Save {reportType === "fees" ? "Fee" : "Product"} PDF</AdminButton></>} />
-      <div className="grid gap-3 sm:grid-cols-2">
+      <AdminPageHeader eyebrow="Analytics" title="Monthly reports" description="Choose a Nepali (BS) month. The current month includes only dates up to today." actions={<><label className="text-xs font-semibold text-slate-400">Nepali month (BS)<div className="mt-1"><AdminBsMonthInput value={month} max={currentMonth} onChange={(value) => { setMonth(value); setSelectedProductDate(null); }} /></div></label><AdminButton variant="primary" onClick={() => window.print()}><Download className="h-4 w-4"/>Save {reportType === "fees" ? "Fee" : reportType === "products" ? "Product" : "Payment"} PDF</AdminButton></>} />
+      <div className="grid gap-3 sm:grid-cols-3">
         <button type="button" onClick={() => setReportType("fees")} className={`rounded-xl border p-5 text-left ${reportType === "fees" ? "border-amber-400 bg-amber-400/10" : "border-slate-800 bg-slate-950"}`}><Banknote className="h-6 w-6 text-amber-300"/><div className="mt-3 font-black text-white">Membership Fee Report</div><p className="mt-1 text-sm text-slate-400">Daily fee collections, members, plans and payment methods.</p></button>
+        <button type="button" onClick={() => setReportType("payments")} className={`rounded-xl border p-5 text-left ${reportType === "payments" ? "border-amber-400 bg-amber-400/10" : "border-slate-800 bg-slate-950"}`}><Smartphone className="h-6 w-6 text-amber-300"/><div className="mt-3 font-black text-white">Payment Report</div><p className="mt-1 text-sm text-slate-400">Cash, mobile banking and combined collections with bill numbers.</p></button>
         <button type="button" onClick={() => setReportType("products")} className={`rounded-xl border p-5 text-left ${reportType === "products" ? "border-amber-400 bg-amber-400/10" : "border-slate-800 bg-slate-950"}`}><ShoppingCart className="h-6 w-6 text-amber-300"/><div className="mt-3 font-black text-white">Product Sales & Profit Report</div><p className="mt-1 text-sm text-slate-400">Daily units, sales, cost and estimated profit.</p></button>
       </div>
       <div id="printable-monthly-report" className="monthly-report space-y-6">
         <div className="report-heading hidden">
-          <h1>{settings.gym_name} — {reportType === "fees" ? "Membership Fee Report" : "Product Sales & Profit Report"}</h1>
+          <h1>{settings.gym_name} — {reportType === "fees" ? "Membership Fee Report" : reportType === "products" ? "Product Sales & Profit Report" : "Payment Report"}</h1>
           <p>{bsMonthName(month)} · Generated {currentBsDate} BS</p>
         </div>
-        {reportType === "fees" ? <>
+        {reportType === "payments" ? <PaymentReportSection view={paymentView} setView={setPaymentView} summary={report.paymentSummary} transactions={report.paymentTransactions} currency={currency} monthLabel={bsMonthName(month)} /> : reportType === "fees" ? <>
           <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4"><AdminMetricCard label="Total fee collected" value={formatMoney(report.collected, currency)} icon={Banknote} tone="success"/><AdminMetricCard label="Fee payments" value={report.feePaymentCount} icon={ReceiptText}/><AdminMetricCard label="Members who paid" value={report.paidMembers} icon={Users}/><AdminMetricCard label="New members" value={report.newMembers} icon={Users}/></div>
           <AdminCard><h2 className="text-lg font-black text-white">Daily membership fee collection — {bsMonthName(month)}</h2><p className="mt-1 text-xs text-slate-500">Dates use the Nepali calendar (BS). The current month stops at today's date.</p><div className="mt-4 overflow-x-auto"><table className="w-full text-left text-sm"><thead className="text-slate-500"><tr className="border-b border-slate-800"><th className="py-2">Nepali date (BS)</th><th>Day</th><th>Payments</th><th>Members</th><th className="text-right">Fee collected</th></tr></thead><tbody>{report.daily.map((day) => <tr key={day.date} className="border-b border-slate-800/60"><td className="py-2.5 text-white">{day.displayDate}</td><td>{day.label}</td><td>{day.payments}</td><td>{day.members}</td><td className="text-right font-semibold">{formatMoney(day.value, currency)}</td></tr>)}</tbody><tfoot><tr className="font-black text-white"><td className="pt-3" colSpan={2}>MONTH TOTAL</td><td className="pt-3">{report.feePaymentCount}</td><td className="pt-3">{report.paidMembers}</td><td className="pt-3 text-right">{formatMoney(report.collected, currency)}</td></tr></tfoot></table></div></AdminCard>
           <AdminCard><h2 className="text-lg font-black text-white">Daily collection chart</h2><div className="mt-5 flex h-48 items-end gap-1 border-b border-slate-700 pb-5">{report.daily.map((day) => <div key={day.label} className="flex h-full min-w-0 flex-1 items-end" title={`${day.displayDate} BS: ${formatMoney(day.value, currency)}`}><div className="w-full rounded-t bg-emerald-400/75" style={{height:`${Math.max(day.value ? 4 : 0,Math.abs(day.value)/dailyMax*100)}%`}}/></div>)}</div><div className="mt-1 flex justify-between text-[10px] text-slate-500"><span>1</span><span>BS day of month</span><span>{report.daily.length}</span></div></AdminCard>

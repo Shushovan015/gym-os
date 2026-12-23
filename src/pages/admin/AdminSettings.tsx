@@ -46,7 +46,8 @@ function validateSettings(form: AdminSettingsType) {
   if (!/^[A-Z0-9-]{1,12}$/.test(form.invoice_prefix)) errors.invoice_prefix = "Use 1-12 uppercase letters, numbers or hyphens.";
   if (!/^[A-Z]{3}$/.test(form.currency_code)) errors.currency_code = "Use a three-letter currency code.";
   if (form.tax_rate_basis_points < 0 || form.tax_rate_basis_points > 10000) errors.tax_rate_basis_points = "Tax rate must be between 0% and 100%.";
-  if (!Number.isSafeInteger(form.invoice_start_number) || form.invoice_start_number < 1 || form.invoice_start_number >= Number.MAX_SAFE_INTEGER) errors.invoice_start_number = "Enter a positive whole number.";
+  if (!Number.isSafeInteger(form.cash_bill_number) || form.cash_bill_number < 1 || form.cash_bill_number >= Number.MAX_SAFE_INTEGER) errors.cash_bill_number = "Enter a positive whole number.";
+  if (!Number.isSafeInteger(form.mobile_banking_bill_number) || form.mobile_banking_bill_number < 1 || form.mobile_banking_bill_number >= Number.MAX_SAFE_INTEGER) errors.mobile_banking_bill_number = "Enter a positive whole number.";
   if (!usePhpApi && form.bill_sender_email && !/^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(form.bill_sender_email.trim())) errors.bill_sender_email = "Enter a valid Gmail or Google Workspace email address.";
   return errors;
 }
@@ -71,7 +72,7 @@ export default function AdminSettings() {
     if (usePhpApi) {
       void phpGet<PhpSettings>("/admin/settings").then(({ settings, smtpConfigured: ready, memberWebhookConfigured: webhook }) => {
         if (!alive) return;
-        const next = { ...defaultAdminSettings, ...settings };
+        const next = { ...defaultAdminSettings, ...settings, cash_bill_number: settings.cash_bill_number ?? settings.invoice_start_number ?? 1, mobile_banking_bill_number: settings.mobile_banking_bill_number ?? settings.cash_bill_number ?? settings.invoice_start_number ?? 1 };
         setForm(next);
         setSaved(next);
         setSmtpConfigured(ready);
@@ -98,7 +99,8 @@ export default function AdminSettings() {
           setForm(defaultAdminSettings);
           setSaved(defaultAdminSettings);
         } else {
-          const next = { ...defaultAdminSettings, ...((data as AdminSettingsType | null) ?? {}) };
+          const loaded = (data as AdminSettingsType | null) ?? defaultAdminSettings;
+          const next = { ...defaultAdminSettings, ...loaded, cash_bill_number: loaded.cash_bill_number ?? loaded.invoice_start_number ?? 1, mobile_banking_bill_number: loaded.mobile_banking_bill_number ?? loaded.cash_bill_number ?? loaded.invoice_start_number ?? 1 };
           setForm(next);
           setSaved(next);
         }
@@ -146,7 +148,11 @@ export default function AdminSettings() {
       date_display_preference: "bs",
       attendance_holiday_lock: form.attendance_holiday_lock,
       invoice_prefix: form.invoice_prefix.trim().toUpperCase(),
-      invoice_start_number: form.invoice_start_number,
+      ...(!usePhpApi || form.cash_bill_number !== saved.cash_bill_number ? { invoice_start_number: form.cash_bill_number } : {}),
+      ...(usePhpApi ? {
+        ...(form.cash_bill_number !== saved.cash_bill_number ? { cash_bill_number: form.cash_bill_number } : {}),
+        ...(form.mobile_banking_bill_number !== saved.mobile_banking_bill_number ? { mobile_banking_bill_number: form.mobile_banking_bill_number } : {}),
+      } : {}),
       ...(!usePhpApi ? { bill_sender_email: form.bill_sender_email?.trim() || null } : {}),
       currency_code: form.currency_code.trim().toUpperCase(),
       currency_minor_unit: form.currency_minor_unit,
@@ -170,7 +176,7 @@ export default function AdminSettings() {
             if (error) throw new Error(error.message);
             return updated as AdminSettingsType;
           });
-      const next = { ...defaultAdminSettings, ...data };
+      const next = { ...defaultAdminSettings, ...data, cash_bill_number: data.cash_bill_number ?? data.invoice_start_number ?? form.cash_bill_number, mobile_banking_bill_number: data.mobile_banking_bill_number ?? form.mobile_banking_bill_number };
       setForm(next);
       setSaved(next);
       setMessage("Settings saved.");
@@ -258,7 +264,8 @@ export default function AdminSettings() {
               <AdminField label="Tax label"><AdminInput value={form.tax_label} onChange={(event) => update("tax_label", event.target.value)} /></AdminField>
               <AdminField label="Tax rate (%)" error={errors.tax_rate_basis_points}><AdminInput type="number" min={0} max={100} step="0.01" value={form.tax_rate_basis_points / 100} onChange={(event) => update("tax_rate_basis_points", Math.round(Number(event.target.value) * 100))} /></AdminField>
               <AdminField label="PAN / VAT number"><AdminInput value={form.pan_vat_number ?? ""} onChange={(event) => update("pan_vat_number", event.target.value)} /></AdminField>
-              <AdminField label="Bill Number" error={errors.invoice_start_number} hint="Set the minimum bill number for future invoices."><AdminInput type="number" min={1} max={Number.MAX_SAFE_INTEGER - 1} step={1} value={form.invoice_start_number} onChange={(event) => update("invoice_start_number", Number(event.target.value))} /></AdminField>
+              <AdminField label="Cash Bill Number" error={errors.cash_bill_number} hint="Next bill number for cash payments."><AdminInput type="number" min={1} max={Number.MAX_SAFE_INTEGER - 1} step={1} value={form.cash_bill_number} onChange={(event) => update("cash_bill_number", Number(event.target.value))} /></AdminField>
+              <AdminField label="Mobile Banking Bill Number" error={errors.mobile_banking_bill_number} hint="Next bill number for mobile banking payments."><AdminInput type="number" min={1} max={Number.MAX_SAFE_INTEGER - 1} step={1} value={form.mobile_banking_bill_number} onChange={(event) => update("mobile_banking_bill_number", Number(event.target.value))} /></AdminField>
               <AdminField label="Receipt footer"><AdminTextarea value={form.receipt_footer} onChange={(event) => update("receipt_footer", event.target.value)} /></AdminField>
               <AdminField label="Negative inventory"><AdminSelect options={[{value:"false",label:"Prevent negative stock"},{value:"true",label:"Allow negative stock"}]} value={String(form.allow_negative_stock)} onChange={(event) => update("allow_negative_stock", event.target.value === "true")} /></AdminField>
             </div>

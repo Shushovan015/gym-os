@@ -232,3 +232,28 @@ it("opens cancellation for an imported stock bill and displays its reversal", as
   fireEvent.click(within(dialog).getByRole("button", { name: "Cancel Bill" }));
   expect(await screen.findByText(/Reversal.*cash/)).toBeInTheDocument();
 });
+
+it("previews the next bill number for the selected payment method", async () => {
+  const fetchMock = vi.fn(async (url: string) => {
+    if (url === "/api/admin/settings") return json({ settings: {} });
+    if (url === "/api/invoices/training-plans") return json({ plans: [] });
+    if (url.startsWith("/api/invoices?")) return json({ invoices: [], count: 0,
+      summary: { revenue_today: 0, revenue_month: 0, invoices_today: 0, outstanding: 0, unpaid: 0, partially_paid: 0 } });
+    if (url.startsWith("/api/members?")) return json({ members: [] });
+    if (url === "/api/billing/next-number?paymentMethod=cash") return json({ billNumber: "1001", billNumberType: "cash" });
+    if (url === "/api/billing/next-number?paymentMethod=mobile_banking") return json({ billNumber: "5001", billNumberType: "mobile_banking" });
+    throw new Error(`Unexpected request: ${url}`);
+  });
+  vi.stubGlobal("fetch", withAttempts(fetchMock));
+  render(<MemoryRouter><AdminBilling /></MemoryRouter>);
+  const newBill = await screen.findByRole("button", { name: "New Bill" });
+  await waitFor(() => expect(newBill).toBeEnabled());
+  fireEvent.click(newBill);
+  const dialog = screen.getByRole("dialog", { name: "New Bill" });
+  const billNumber = await within(dialog).findByDisplayValue("1001");
+  expect(billNumber).toBeDisabled();
+  fireEvent.click(within(dialog).getByText("Mobile Banking"));
+  expect(await within(dialog).findByDisplayValue("5001")).toBeDisabled();
+  fireEvent.click(within(dialog).getByText("Cash"));
+  expect(await within(dialog).findByDisplayValue("1001")).toBeDisabled();
+});

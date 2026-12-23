@@ -835,17 +835,20 @@ test("authentication, members, private photos and attendance on MariaDB", async 
   const currentNumber = Number(historicalInvoice.invoice_number);
   const floor = currentNumber + 5;
   const revisedSettings = { ...currentSettings.settings, gym_name: "Fixture Gym Settings",
-    invoice_start_number: floor, tax_enabled: true, tax_label: "Fixture Tax", tax_rate_basis_points: 1000,
+    invoice_start_number: floor, cash_bill_number: floor, mobile_banking_bill_number: floor + 1000, tax_enabled: true, tax_label: "Fixture Tax", tax_rate_basis_points: 1000,
     weekly_closing_day: (currentSettings.settings.weekly_closing_day + 1) % 7 };
   await request(settingsSave, 403, revisedSettings, false);
   await request(settingsSave, 422, { ...revisedSettings, role: "admin" });
   await request(settingsSave, 422, { ...revisedSettings, weekly_closing_day: 7 });
   await request(settingsSave, 422, { ...revisedSettings, tax_rate_basis_points: 10001 });
-  await request(settingsSave, 409, { ...revisedSettings, invoice_start_number: currentNumber });
+  await request(settingsSave, 409, { ...revisedSettings, invoice_start_number: currentNumber, cash_bill_number: currentNumber });
   const savedSettings = (await request(settingsSave, 200, revisedSettings)).settings;
   assert.equal(savedSettings.gym_name, revisedSettings.gym_name);
   assert.equal(savedSettings.weekly_closing_day, revisedSettings.weekly_closing_day);
   assert.equal((await request("admin/settings", 200)).settings.invoice_start_number, floor);
+  assert.equal((await request("admin/settings", 200)).settings.mobile_banking_bill_number, floor + 1000);
+  assert.equal((await request("billing/next-number?paymentMethod=cash", 200)).billNumber, String(floor));
+  assert.equal((await request("billing/next-number?paymentMethod=mobile_banking", 200)).billNumber, String(floor + 1000));
   const settingsBill = await request("invoices/services/issue", 201, {
     customerName: "Fixture settings buyer", service: { kind: "miscellaneous", description: "Fixture charge", unitPriceMinor: 5000 },
   }, true, paymentKey());
@@ -854,7 +857,9 @@ test("authentication, members, private photos and attendance on MariaDB", async 
   assert.equal(settingsReceipt.invoice.tax_minor, 500);
   assert.equal(settingsReceipt.invoice.tax_label, "Fixture Tax");
   assert.deepEqual((await request(historicalReceiptPath, 200)).invoice, historicalInvoice);
-  await request(settingsSave, 200, { ...currentSettings.settings, invoice_start_number: floor });
+  const restoreSettings = { ...currentSettings.settings };
+  delete restoreSettings.invoice_start_number; delete restoreSettings.cash_bill_number; delete restoreSettings.mobile_banking_bill_number;
+  await request(settingsSave, 200, restoreSettings);
   const importPath = "admin/legacy-import";
   const legacyId = randomBytes(5).readUIntBE(0, 5);
   const memberCode = `LEG-${String(legacyId).padStart(6, "0")}`;

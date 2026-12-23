@@ -1,6 +1,8 @@
 <?php
 declare(strict_types=1);
 
+require_once __DIR__ . '/InvoiceNumbers.php';
+
 final class InvoiceBalancePayments
 {
     public function __construct(private PDO $db)
@@ -14,7 +16,7 @@ final class InvoiceBalancePayments
         $method = $input['paymentMethod'] ?? null;
         if (!is_string($key) || !preg_match('/^[A-Za-z0-9_-]{16,128}$/D', $key) ||
             !is_int($invoice) || $invoice < 1 || !is_int($amount) || $amount < 1 || $amount > 9007199254740991 ||
-            !in_array($method, ['cash', 'card', 'bank_transfer', 'digital_wallet', 'other'], true)) {
+            !in_array($method, InvoiceNumbers::METHODS, true)) {
             return [422, ['error' => 'Invalid invoice payment or idempotency key.']];
         }
         $fingerprint = hash('sha256', json_encode([$actor, $invoice, $amount, $method], JSON_THROW_ON_ERROR));
