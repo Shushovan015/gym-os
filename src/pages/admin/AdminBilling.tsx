@@ -1,5 +1,6 @@
 import { namePrefixPattern, normalizeNameSearch } from "@src/utils/nameSearch";
 import { useNextBillNumber } from "@src/features/billing/useNextBillNumber";
+import { billNumberTypeForPaymentMethod, billNumberTypeLabels } from "@src/features/billing/billNumbering";
 import { customerTypeLabels, inventoryPrice, type CustomerType } from "@src/features/billing/pricing";
 import { useBillEmail } from "@src/features/billing/useBillEmail";
 import { useDebouncedValue } from "@src/hooks/useDebouncedValue";
@@ -79,6 +80,7 @@ type LocationState = { memberId?: number; feeId?: number };
 type BillablePlan = { id: number; title: string; price: string; is_active: boolean };
 const paymentMethods: Array<{ value: PaymentMethod; label: string }> = [
   { value: "cash", label: "Cash" },
+  { value: "mobile_banking", label: "Mobile Banking" },
   { value: "card", label: "Card" },
   { value: "bank_transfer", label: "Bank transfer" },
   { value: "digital_wallet", label: "Digital wallet" },
@@ -136,7 +138,6 @@ export default function AdminBilling() {
   const [page, setPage] = useState(1);
   const [createOpen, setCreateOpen] = useState(false);
   const [createError, setCreateError] = useState("");
-  const billNumber = useNextBillNumber(createOpen);
   const [productCustomerType, setProductCustomerType] = useState<CustomerType>("general");
   const [memberId, setMemberId] = useState("");
   const [customerName, setCustomerName] = useState("");
@@ -149,6 +150,7 @@ export default function AdminBilling() {
   const [paymentAmount, setPaymentAmount] = useState("0");
   const [paymentTouched, setPaymentTouched] = useState(false);
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>("cash");
+  const billNumber = useNextBillNumber(createOpen, paymentMethod);
   const submittingFee = useRef(false);
   const [saving, setSaving] = useState(false);
   const [lineType, setLineType] = useState<DraftLine["itemType"] | "membership_fee_collection">("membership_fee_collection");
@@ -527,7 +529,10 @@ export default function AdminBilling() {
       const invoiceRes = await supabase
         .from("invoices")
         .insert({
-          invoice_number: billNumber.numberToSave,
+          // The database allocates the next number for this payment
+          // method's sequence atomically; the read-only field above is
+          // only a preview, so concurrent bills cannot collide.
+          bill_number_type: billNumberTypeForPaymentMethod(paymentMethod),
           member_ref: memberId ? Number(memberId) : null,
           customer_name: customerName.trim(),
           customer_phone: customerPhone.trim() || null,
@@ -939,7 +944,7 @@ export default function AdminBilling() {
         }
       >
         <div className="space-y-6">
-          <AdminField label="Bill Number" error={billNumber.error} hint="Auto-generated from settings. This is the next bill number to be used.">
+          <AdminField label="Bill Number" error={billNumber.error} hint={`Auto-generated from settings. Next ${billNumberTypeLabels[billNumberTypeForPaymentMethod(paymentMethod)]} bill number; switching payment method shows that sequence.`}>
             <AdminInput
               className="min-w-0 flex-1"
               inputMode="numeric"
@@ -1402,7 +1407,7 @@ export default function AdminBilling() {
               </AdminField>
             ) : null}
             <AdminField label="How did they pay?">
-              <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
                 {paymentMethods.map((method) => (
                   <button
                     key={method.value}

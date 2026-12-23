@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useState } from "react";
-import { Banknote, Boxes, Download, ReceiptText, ShoppingCart, Users } from "lucide-react";
+import { Banknote, Boxes, Download, ReceiptText, ShoppingCart, Smartphone, Users } from "lucide-react";
 import { supabase } from "@src/Client/supabase";
 import { fetchAllPages } from "@src/utils/fetchAllPages";
 import { formatMoney } from "@src/features/billing/currency";
 import type { InvoiceItemRow, InvoiceRow, PaymentMethod } from "@src/features/billing/types";
+import { buildPaymentReport, type BillNumberType } from "@src/features/billing/billNumbering";
 import type { InventoryProduct, InventoryVariant } from "@src/features/inventory/types";
 import type { AdminSettings, MemberRow } from "./adminTypes";
 import { adToBsString, bsStringToAdDate, defaultAdminSettings, getNepalTodayAdDate, statusLabel } from "./adminUtils";
@@ -60,7 +61,8 @@ export default function AdminReports() {
   const currentBsDate = adToBsString(todayAd);
   const currentMonth = currentBsDate.slice(0, 7);
   const [month, setMonth] = useState(currentMonth);
-  const [reportType, setReportType] = useState<"fees" | "products">("fees");
+  const [reportType, setReportType] = useState<"fees" | "products" | "payments">("fees");
+  const [paymentReportFilter, setPaymentReportFilter] = useState<"combined" | BillNumberType>("combined");
   const [selectedProductDate, setSelectedProductDate] = useState<string | null>(null);
   const [productDetailPage, setProductDetailPage] = useState(1);
   const [loading, setLoading] = useState(true);
@@ -87,14 +89,24 @@ export default function AdminReports() {
       fetchAllPages<PaymentRow>((from, to) => supabase.from("invoice_payments").select("id,invoice_id,amount_minor,payment_method,payment_date,is_reversal").gte("payment_date", startDate).lte("payment_date", endDate).range(from, to)),
       fetchAllPages<InventoryProduct>((from, to) => supabase.from("shop_items").select("*").eq("inventory_enabled", true).range(from, to)),
       fetchAllPages<InventoryVariant>((from, to) => supabase.from("inventory_product_variants").select("*").range(from, to)),
-    ]).then(([settingsRes, membersRes, invoicesRes, itemsRes, paymentsRes, productsRes, variantsRes]) => {
+    ]).then(async ([settingsRes, membersRes, invoicesRes, itemsRes, paymentsRes, productsRes, variantsRes]) => {
       if (!alive) return;
       const issue = settingsRes.error ?? membersRes.error ?? invoicesRes.error ?? itemsRes.error ?? paymentsRes.error ?? productsRes.error ?? variantsRes.error;
       if (issue) setError(issue.message);
       else {
         setSettings({ ...defaultAdminSettings, ...(settingsRes.data as AdminSettings | null) });
         setMembers(membersRes.data ?? []);
-        setInvoices(invoicesRes.data ?? []);
+        const monthInvoiceRows = invoicesRes.data ?? [];
+        const knownInvoiceIds = new Set(monthInvoiceRows.map((invoice) => invoice.id));
+        const missingInvoiceIds = [...new Set((paymentsRes.data ?? []).map((payment) => payment.invoice_id))].filter((id) => !knownInvoiceIds.has(id));
+        let paymentInvoices: InvoiceRow[] = [];
+        if (missingInvoiceIds.length) {
+          const extra = await fetchAllPages<InvoiceRow>((from, to) => supabase.from("invoices").select("*").in("id", missingInvoiceIds).range(from, to));
+          if (!alive) return;
+          if (extra.error) { setError(extra.error.message); setLoading(false); return; }
+          paymentInvoices = extra.data ?? [];
+        }
+        setInvoices([...monthInvoiceRows, ...paymentInvoices]);
         setItems(itemsRes.data ?? []);
         setPayments(paymentsRes.data ?? []);
         setProducts(productsRes.data ?? []);
@@ -200,6 +212,7 @@ export default function AdminReports() {
     const currentStockCost = sum(variants.map((variant) => variant.current_quantity * (variant.cost_price_minor ?? productById.get(variant.product_id)?.cost_price_minor ?? 0)));
 
     return {
+      paymentReport: buildPaymentReport(monthPayments, invoices),
       collected: sum(membershipPayments.map((payment) => payment.is_reversal ? -payment.amount_minor : payment.amount_minor)),
       feePaymentCount: membershipPayments.filter((payment) => !payment.is_reversal).length,
       billed: sum(monthInvoices.map((invoice) => invoice.total_minor)),
@@ -234,14 +247,15 @@ export default function AdminReports() {
 
   return (
     <div className="space-y-6">
-      <AdminPageHeader eyebrow="Analytics" title="Monthly reports" description="Choose a Nepali (BS) month. The current month includes only dates up to today." actions={<><label className="text-xs font-semibold text-slate-400">Nepali month (BS)<div className="mt-1"><AdminBsMonthInput value={month} max={currentMonth} onChange={(value) => { setMonth(value); setSelectedProductDate(null); }} /></div></label><AdminButton variant="primary" onClick={() => window.print()}><Download className="h-4 w-4"/>Save {reportType === "fees" ? "Fee" : "Product"} PDF</AdminButton></>} />
-      <div className="grid gap-3 sm:grid-cols-2">
+      <AdminPageHeader eyebrow="Analytics" title="Monthly reports" description="Choose a Nepali (BS) month. The current month includes only dates up to today." actions={<><label className="text-xs font-semibold text-slate-400">Nepali month (BS)<div className="mt-1"><AdminBsMonthInput value={month} max={currentMonth} onChange={(value) => { setMonth(value); setSelectedProductDate(null); }} /></div></label><AdminButton variant="primary" onClick={() => window.print()}><Download className="h-4 w-4"/>Save {reportType === "fees" ? "Fee" : reportType === "products" ? "Product" : "Payment"} PDF</AdminButton></>} />
+      <div className="grid gap-3 sm:grid-cols-3">
         <button type="button" onClick={() => setReportType("fees")} className={`rounded-xl border p-5 text-left ${reportType === "fees" ? "border-amber-400 bg-amber-400/10" : "border-slate-800 bg-slate-950"}`}><Banknote className="h-6 w-6 text-amber-300"/><div className="mt-3 font-black text-white">Membership Fee Report</div><p className="mt-1 text-sm text-slate-400">Daily fee collections, members, plans and payment methods.</p></button>
+        <button type="button" onClick={() => setReportType("payments")} className={`rounded-xl border p-5 text-left ${reportType === "payments" ? "border-amber-400 bg-amber-400/10" : "border-slate-800 bg-slate-950"}`}><Smartphone className="h-6 w-6 text-amber-300"/><div className="mt-3 font-black text-white">Payment Report</div><p className="mt-1 text-sm text-slate-400">Cash, Mobile Banking and combined collections with bill numbers.</p></button>
         <button type="button" onClick={() => setReportType("products")} className={`rounded-xl border p-5 text-left ${reportType === "products" ? "border-amber-400 bg-amber-400/10" : "border-slate-800 bg-slate-950"}`}><ShoppingCart className="h-6 w-6 text-amber-300"/><div className="mt-3 font-black text-white">Product Sales & Profit Report</div><p className="mt-1 text-sm text-slate-400">Daily units, sales, cost and estimated profit.</p></button>
       </div>
       <div id="printable-monthly-report" className="monthly-report space-y-6">
         <div className="report-heading hidden">
-          <h1>{settings.gym_name} — {reportType === "fees" ? "Membership Fee Report" : "Product Sales & Profit Report"}</h1>
+          <h1>{settings.gym_name} — {reportType === "fees" ? "Membership Fee Report" : reportType === "products" ? "Product Sales & Profit Report" : "Payment Report"}</h1>
           <p>{bsMonthName(month)} · Generated {currentBsDate} BS</p>
         </div>
         {reportType === "fees" ? <>
@@ -249,6 +263,33 @@ export default function AdminReports() {
           <AdminCard><h2 className="text-lg font-black text-white">Daily membership fee collection — {bsMonthName(month)}</h2><p className="mt-1 text-xs text-slate-500">Dates use the Nepali calendar (BS). The current month stops at today's date.</p><div className="mt-4 overflow-x-auto"><table className="w-full text-left text-sm"><thead className="text-slate-500"><tr className="border-b border-slate-800"><th className="py-2">Nepali date (BS)</th><th>Day</th><th>Payments</th><th>Members</th><th className="text-right">Fee collected</th></tr></thead><tbody>{report.daily.map((day) => <tr key={day.date} className="border-b border-slate-800/60"><td className="py-2.5 text-white">{day.displayDate}</td><td>{day.label}</td><td>{day.payments}</td><td>{day.members}</td><td className="text-right font-semibold">{formatMoney(day.value, currency)}</td></tr>)}</tbody><tfoot><tr className="font-black text-white"><td className="pt-3" colSpan={2}>MONTH TOTAL</td><td className="pt-3">{report.feePaymentCount}</td><td className="pt-3">{report.paidMembers}</td><td className="pt-3 text-right">{formatMoney(report.collected, currency)}</td></tr></tfoot></table></div></AdminCard>
           <AdminCard><h2 className="text-lg font-black text-white">Daily collection chart</h2><div className="mt-5 flex h-48 items-end gap-1 border-b border-slate-700 pb-5">{report.daily.map((day) => <div key={day.label} className="flex h-full min-w-0 flex-1 items-end" title={`${day.displayDate} BS: ${formatMoney(day.value, currency)}`}><div className="w-full rounded-t bg-emerald-400/75" style={{height:`${Math.max(day.value ? 4 : 0,Math.abs(day.value)/dailyMax*100)}%`}}/></div>)}</div><div className="mt-1 flex justify-between text-[10px] text-slate-500"><span>1</span><span>BS day of month</span><span>{report.daily.length}</span></div></AdminCard>
           <div className="grid gap-4 lg:grid-cols-2"><Breakdown title="Fees collected by plan" rows={report.planRows} currency={currency}/><Breakdown title="Fees collected by payment method" rows={report.paymentRows} currency={currency}/></div>
+        </> : reportType === "payments" ? <>
+          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+            <AdminMetricCard label={`Cash collection (${report.paymentReport.cash.count} transactions)`} value={formatMoney(report.paymentReport.cash.totalMinor, currency)} icon={Banknote} tone="success"/>
+            <AdminMetricCard label={`Mobile Banking collection (${report.paymentReport.mobileBanking.count} transactions)`} value={formatMoney(report.paymentReport.mobileBanking.totalMinor, currency)} icon={Smartphone} tone="success"/>
+            <AdminMetricCard label={`Combined collection (${report.paymentReport.combined.count} transactions)`} value={formatMoney(report.paymentReport.combined.totalMinor, currency)} icon={ReceiptText}/>
+          </div>
+          <AdminCard>
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div><h2 className="text-lg font-black text-white">{paymentReportFilter === "cash" ? "Cash Report" : paymentReportFilter === "mobile_banking" ? "Mobile Banking Report" : "Combined Payment Report"} — {bsMonthName(month)}</h2><p className="mt-1 text-xs text-slate-500">Bill numbers follow the Cash and Mobile Banking sequences. Reversals are shown as negative amounts and excluded from transaction counts.</p></div>
+              <div className="flex gap-2">
+                {([["cash", "Cash"], ["mobile_banking", "Mobile Banking"], ["combined", "Combined"]] as const).map(([value, label]) => (
+                  <button key={value} type="button" onClick={() => setPaymentReportFilter(value)} className={`rounded-lg border px-3 py-2 text-sm font-bold ${paymentReportFilter === value ? "border-amber-400 bg-amber-400/10 text-white" : "border-slate-800 text-slate-400"}`}>{label}</button>
+                ))}
+              </div>
+            </div>
+            <div className="mt-4 overflow-x-auto"><table className="w-full text-left text-sm"><thead className="text-slate-500"><tr className="border-b border-slate-800"><th className="py-2">Nepali date (BS)</th><th>Bill number</th><th>Customer</th><th>Payment method</th><th className="text-right">Amount</th></tr></thead>
+            <tbody>{report.paymentReport.rows.filter((row) => paymentReportFilter === "combined" || row.billNumberType === paymentReportFilter).map((row) => <tr key={row.id} className="border-b border-slate-800/60"><td className="py-2.5 text-white">{adToBsString(row.paymentDate)}</td><td>{row.billNumber ?? "—"}</td><td>{row.customerName ?? "—"}</td><td>{statusLabel(row.paymentMethod)}{row.isReversal ? " (reversal)" : ""}</td><td className="text-right font-semibold">{formatMoney(row.amountMinor, currency)}</td></tr>)}</tbody>
+            <tfoot>
+              {paymentReportFilter === "combined" ? <>
+                <tr className="text-slate-300"><td className="pt-3" colSpan={4}>Cash subtotal ({report.paymentReport.cash.count} transactions)</td><td className="pt-3 text-right font-semibold">{formatMoney(report.paymentReport.cash.totalMinor, currency)}</td></tr>
+                <tr className="text-slate-300"><td colSpan={4}>Mobile Banking subtotal ({report.paymentReport.mobileBanking.count} transactions)</td><td className="text-right font-semibold">{formatMoney(report.paymentReport.mobileBanking.totalMinor, currency)}</td></tr>
+              </> : null}
+              <tr className="font-black text-white"><td className="pt-3" colSpan={4}>{paymentReportFilter === "cash" ? `Cash total (${report.paymentReport.cash.count} transactions)` : paymentReportFilter === "mobile_banking" ? `Mobile Banking total (${report.paymentReport.mobileBanking.count} transactions)` : `Combined total (${report.paymentReport.combined.count} transactions)`}</td><td className="pt-3 text-right">{formatMoney(paymentReportFilter === "cash" ? report.paymentReport.cash.totalMinor : paymentReportFilter === "mobile_banking" ? report.paymentReport.mobileBanking.totalMinor : report.paymentReport.combined.totalMinor, currency)}</td></tr>
+            </tfoot></table>
+            {!report.paymentReport.rows.length ? <p className="py-4 text-sm text-slate-500">No payments in this month.</p> : null}
+            </div>
+          </AdminCard>
         </> : <>
           <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4"><AdminMetricCard label="Product sales" value={formatMoney(report.productRevenue,currency)} icon={ShoppingCart}/><AdminMetricCard label="Units sold" value={report.unitsSold} icon={Boxes}/><AdminMetricCard label="Estimated product profit" value={formatMoney(report.estimatedProductProfit,currency)} icon={Banknote} tone="success"/><AdminMetricCard label="Current stock at cost" value={formatMoney(report.currentStockCost,currency)} icon={Boxes}/></div>
           <AdminCard><h2 className="text-lg font-black text-white">Daily product sales and profit — {bsMonthName(month)}</h2><p className="mt-1 text-xs text-slate-500">Click a day with sales to open its product details. Dates use BS and the current month stops at today.</p><div className="mt-4 overflow-x-auto"><table className="w-full text-left text-sm"><thead className="text-slate-500"><tr className="border-b border-slate-800"><th className="py-2">Nepali date (BS)</th><th>Units</th><th>Sales</th><th>Estimated cost</th><th className="text-right">Estimated profit</th></tr></thead><tbody>{report.productDaily.map((day)=><tr key={day.date} onClick={() => { if (day.products.length) { setSelectedProductDate(day.date); setProductDetailPage(1); } }} className={`border-b border-slate-800/60 ${day.products.length ? "cursor-pointer hover:bg-slate-900/70" : ""}`}><td className="py-2.5 text-white"><span className="inline-flex items-center gap-2">{day.displayDate}{day.products.length ? <span className="text-xs text-amber-300">View products</span> : null}</span></td><td>{day.units}</td><td>{formatMoney(day.revenue,currency)}</td><td>{formatMoney(day.cost,currency)}</td><td className="text-right font-semibold">{formatMoney(day.profit,currency)}</td></tr>)}</tbody><tfoot><tr className="font-black text-white"><td className="pt-3">MONTH TOTAL</td><td className="pt-3">{report.unitsSold}</td><td className="pt-3">{formatMoney(report.productRevenue,currency)}</td><td className="pt-3">{formatMoney(report.productRevenue-report.estimatedProductProfit,currency)}</td><td className="pt-3 text-right">{formatMoney(report.estimatedProductProfit,currency)}</td></tr></tfoot></table></div></AdminCard>

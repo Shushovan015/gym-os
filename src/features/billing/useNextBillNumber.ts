@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { supabase } from "@src/Client/supabase";
+import type { PaymentMethod } from "./types";
 
 export function numericBillNumber(value: string): string | null {
   if (!/^\d{1,16}$/.test(value.trim())) return null;
@@ -7,7 +8,13 @@ export function numericBillNumber(value: string): string | null {
   return Number.isSafeInteger(number) && number > 0 ? String(number) : null;
 }
 
-export function useNextBillNumber(open: boolean) {
+/**
+ * Read-only preview of the next bill number for the selected payment
+ * method's sequence (Cash or Mobile Banking). Switching payment method
+ * reloads the corresponding sequence; previewing consumes no number.
+ * The database allocates the final number when the bill is created.
+ */
+export function useNextBillNumber(open: boolean, paymentMethod: PaymentMethod = "cash") {
   const [value, setValue] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
@@ -19,7 +26,9 @@ export function useNextBillNumber(open: boolean) {
     setError("");
     setValue("");
     try {
-      const result = await supabase.rpc("next_bill_number");
+      const result = await supabase.rpc("next_bill_number", {
+        p_payment_method: paymentMethod,
+      });
       if (request.current !== current) return;
       if (result.error) throw new Error(result.error.message);
       const next = numericBillNumber(String(result.data));
@@ -30,7 +39,7 @@ export function useNextBillNumber(open: boolean) {
     } finally {
       if (request.current === current) setLoading(false);
     }
-  }, []);
+  }, [paymentMethod]);
 
   useEffect(() => {
     if (open) void refresh();

@@ -43,6 +43,8 @@ export const defaultAdminSettings: AdminSettings = {
   attendance_holiday_lock: true,
 invoice_prefix: "GYM",
   invoice_start_number: 1,
+  cash_bill_number: 1,
+  mobile_banking_bill_number: 1,
   bill_sender_email: null,
   currency_code: "NPR",
   currency_minor_unit: 2,

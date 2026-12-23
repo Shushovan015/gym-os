@@ -1,11 +1,11 @@
 export type InvoiceStatus = "draft" | "issued" | "cancelled";
 export type BillingPaymentStatus = "unpaid" | "partially_paid" | "paid";
-export type PaymentMethod = "cash" | "card" | "bank_transfer" | "digital_wallet" | "other";
+export type PaymentMethod = "cash" | "mobile_banking" | "card" | "bank_transfer" | "digital_wallet" | "other";
 export type InvoiceItemType = "membership" | "personal_training" | "product" | "miscellaneous";
 
 export type InvoiceRow = {
   invoice_email_deliveries?: { status: string } | null;
-  id: number; invoice_number: string | null; member_ref: number | null; customer_name: string;
+  id: number; invoice_number: string | null; bill_number_type?: "cash" | "mobile_banking" | null; member_ref: number | null; customer_name: string;
   customer_phone: string | null; customer_email: string | null; billing_date: string; due_date: string | null;
   invoice_status: InvoiceStatus; payment_status: BillingPaymentStatus; currency_code: string;
   subtotal_minor: number; discount_minor: number; tax_minor: number; total_minor: number;

@@ -186,6 +186,8 @@ export type AdminSettings = {
   attendance_holiday_lock: boolean;
 invoice_prefix: string;
   invoice_start_number: number;
+  cash_bill_number: number;
+  mobile_banking_bill_number: number;
   bill_sender_email: string | null;
   currency_code: string;
   currency_minor_unit: number;

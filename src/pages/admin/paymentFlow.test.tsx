@@ -48,15 +48,15 @@ vi.mock("@src/features/billing/useBillEmail", () => ({
 
 beforeEach(() => {
   fixture.selectedMember.mockClear();
-  fixture.rpc.mockReset().mockImplementation(async (name: string) => {
+  fixture.rpc.mockReset().mockImplementation(async (name: string, args?: { p_payment_method?: string }) => {
     if (name === "get_member_membership_fee_status") return { data: {
       has_outstanding: true,
       summary: { total_due: 180000, currency_code: "NPR", overdue_count: 1, unpaid_count: 1 },
       outstanding_fees: fixture.fees,
       paid_fees: [],
     } };
-    if (name === "next_bill_number") return { data: 21 };
-    if (name === "record_membership_fee_payment_multi") return { data: { invoice_number: "21" } };
+    if (name === "next_bill_number") return { data: args?.p_payment_method === "cash" ? 1001 : 5001 };
+    if (name === "record_membership_fee_payment_multi") return { data: { invoice_number: args?.p_payment_method === "cash" ? "1001" : "5001" } };
     return { data: null };
   });
 });
@@ -141,4 +141,17 @@ it("defaults every fresh bill to Gym Member and clears the previous walk-in deta
   bill = within(await screen.findByRole("dialog", { name: "New Bill" }));
   expect(bill.getByPlaceholderText("Start typing a name")).toHaveValue("");
   expect(bill.queryByDisplayValue("Previous customer")).not.toBeInTheDocument();
+});
+
+it("shows the Cash and Mobile Banking bill numbers independently and read-only", async () => {
+  render(<MemoryRouter><AdminBilling /></MemoryRouter>);
+  fireEvent.click((await screen.findAllByRole("button", { name: "New Bill" }))[0]);
+  const bill = within(await screen.findByRole("dialog", { name: "New Bill" }));
+  const numberField = await bill.findByDisplayValue("1001");
+  expect(numberField).toBeDisabled();
+  fireEvent.click(bill.getByRole("button", { name: "Mobile Banking" }));
+  expect(await bill.findByDisplayValue("5001")).toBeDisabled();
+  fireEvent.click(bill.getByText("Cash"));
+  expect(await bill.findByDisplayValue("1001")).toBeDisabled();
+  expect(fixture.rpc).toHaveBeenCalledWith("next_bill_number", { p_payment_method: "mobile_banking" });
 });
