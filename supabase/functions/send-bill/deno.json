@@ -1,7 +1,0 @@
-{
-  "imports": {
-    "pdfkit": "npm:pdfkit@0.15.0",
-    "blob-stream": "npm:blob-stream@0.1.3"
-  },
-  "nodeModulesDir": "auto"
-}
