@@ -851,6 +851,22 @@ test("authentication, members, private photos and attendance on MariaDB", async 
   const hugeSettings = (await request(settingsSave, 200, { ...revisedSettings, invoice_start_number: 1000, cash_bill_number: 1000, mobile_banking_bill_number: 30000000 })).settings;
   assert.equal(hugeSettings.mobile_banking_bill_number, 30000000);
   assert.equal((await request("billing/next-number?paymentMethod=mobile_banking", 200)).billNumber, "30000000");
+  // Exact frontend payload shape (AdminSettings.tsx), including the legacy
+  // singleton `id` older clients sent and low Mobile Banking numbers.
+  const frontendPayload = {
+    id: 1, gym_name: "A&A Health Club", logo_url: null, phone: "+977 98XXXXXXXX",
+    email: "info@aahealthclub.com", address: "Butwal, Rupandehi, Nepal",
+    operating_hours: "Daily, 5:00 AM - 9:00 PM", weekly_closing_day: 6, expiry_warning_days: 7,
+    absent_after_days: 8, default_membership_type: "monthly", date_display_preference: "bs",
+    attendance_holiday_lock: true, invoice_prefix: "GYM", invoice_start_number: 10058,
+    cash_bill_number: 10058, mobile_banking_bill_number: 8, currency_code: "NPR",
+    currency_minor_unit: 2, tax_enabled: false, tax_label: "Tax", tax_rate_basis_points: 0,
+    pan_vat_number: null, receipt_footer: "Thank you for choosing us.", allow_negative_stock: false,
+  };
+  const frontendSaved = (await request(settingsSave, 200, frontendPayload)).settings;
+  assert.equal(frontendSaved.cash_bill_number, 10058);
+  assert.equal(frontendSaved.mobile_banking_bill_number, 8);
+  await request(settingsSave, 422, { ...frontendPayload, id: 2 });
   const savedSettings = (await request(settingsSave, 200, revisedSettings)).settings;
   assert.equal(savedSettings.gym_name, revisedSettings.gym_name);
   assert.equal(savedSettings.weekly_closing_day, revisedSettings.weekly_closing_day);

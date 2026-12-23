@@ -112,7 +112,6 @@ export default function AdminSettings() {
     }
     setSaving(true);
     const payload = {
-      id: 1,
       gym_name: form.gym_name.trim(),
       logo_url: form.logo_url?.trim() || null,
       phone: form.phone.trim(),

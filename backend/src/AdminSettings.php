@@ -106,7 +106,10 @@ final class AdminSettings
             if (!is_int($value) || $value < 1 || $value > 9007199254740990) return null;
             $result[$field] = $value;
         }
-        if (array_diff(array_keys($input), array_keys($result), array_keys($ranges), self::FLAGS)) return null;
+        // Older clients sent the singleton row id; accept and ignore it.
+        // Any other unknown key is still rejected.
+        if (array_key_exists('id', $input) && $input['id'] !== 1) return null;
+        if (array_diff(array_keys($input), array_keys($result), array_keys($ranges), self::FLAGS, ['id'])) return null;
         foreach (self::FLAGS as $field) {
             $value = $input[$field] ?? null;
             if (!is_bool($value)) return null;
