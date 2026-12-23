@@ -88,10 +88,6 @@ const paymentMethods: Array<{
 }> = [
   { value: "cash", label: "Cash" },
   { value: "mobile_banking", label: "Mobile Banking" },
-  { value: "card", label: "Card" },
-  { value: "bank_transfer", label: "Bank transfer" },
-  { value: "digital_wallet", label: "Digital wallet" },
-  { value: "other", label: "Other" },
 ];
 const makeKey = () => `${Date.now()}-${Math.random().toString(36).slice(2)}`;
 const statusTone = (status: string) =>

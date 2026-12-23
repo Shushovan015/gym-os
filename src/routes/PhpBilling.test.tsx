@@ -503,6 +503,9 @@ it("previews the next bill number for the selected payment method", async () => 
   const dialog = screen.getByRole("dialog", { name: "New Bill" });
   const billNumber = await within(dialog).findByDisplayValue("1001");
   expect(billNumber).toBeDisabled();
+  // Only Cash and Mobile Banking are offered as payment methods.
+  for (const label of ["Card", "Bank transfer", "Digital wallet"])
+    expect(within(dialog).queryByText(label)).toBeNull();
   fireEvent.click(within(dialog).getByText("Mobile Banking"));
   expect(await within(dialog).findByDisplayValue("5001")).toBeDisabled();
   fireEvent.click(within(dialog).getByText("Cash"));

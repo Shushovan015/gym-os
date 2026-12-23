@@ -841,7 +841,16 @@ test("authentication, members, private photos and attendance on MariaDB", async 
   await request(settingsSave, 422, { ...revisedSettings, role: "admin" });
   await request(settingsSave, 422, { ...revisedSettings, weekly_closing_day: 7 });
   await request(settingsSave, 422, { ...revisedSettings, tax_rate_basis_points: 10001 });
-  await request(settingsSave, 409, { ...revisedSettings, invoice_start_number: currentNumber, cash_bill_number: currentNumber });
+  // Any positive bill number is accepted, even one already used historically;
+  // allocation skips taken numbers instead of rejecting the setting.
+  const lowSettings = (await request(settingsSave, 200, { ...revisedSettings, invoice_start_number: 1, cash_bill_number: 1, mobile_banking_bill_number: 3 })).settings;
+  assert.equal(lowSettings.cash_bill_number, 1);
+  assert.equal(lowSettings.mobile_banking_bill_number, 3);
+  const lowCashPreview = Number((await request("billing/next-number?paymentMethod=cash", 200)).billNumber);
+  assert.ok(lowCashPreview >= 1 && lowCashPreview !== currentNumber);
+  const hugeSettings = (await request(settingsSave, 200, { ...revisedSettings, invoice_start_number: 1000, cash_bill_number: 1000, mobile_banking_bill_number: 30000000 })).settings;
+  assert.equal(hugeSettings.mobile_banking_bill_number, 30000000);
+  assert.equal((await request("billing/next-number?paymentMethod=mobile_banking", 200)).billNumber, "30000000");
   const savedSettings = (await request(settingsSave, 200, revisedSettings)).settings;
   assert.equal(savedSettings.gym_name, revisedSettings.gym_name);
   assert.equal(savedSettings.weekly_closing_day, revisedSettings.weekly_closing_day);

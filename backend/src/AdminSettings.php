@@ -49,16 +49,10 @@ final class AdminSettings
                 $query->execute([$type]);
                 $next = $query->fetchColumn();
                 if ($next === false) throw new RuntimeException('Invoice numbering is not initialized.');
+                // Any positive number is accepted, even below existing bills.
+                // Allocation skips numbers already used in this sequence, so
+                // setting a low value can never produce a duplicate.
                 if ($targets[$type] !== (int) $next) {
-                    $last = $this->db->prepare("SELECT MAX(CAST(TRIM(invoice_number) AS UNSIGNED)) FROM invoices
-                        WHERE TRIM(invoice_number) REGEXP '^[0-9]{1,16}$'
-                        AND CAST(TRIM(invoice_number) AS UNSIGNED) <= 9007199254740991
-                        AND (bill_number_type = ? OR bill_number_type IS NULL)");
-                    $last->execute([$type]);
-                    if ($targets[$type] < (int) $next || $targets[$type] <= (int) $last->fetchColumn()) {
-                        $this->db->rollBack();
-                        return [409, ['error' => 'Choose a bill number above the existing invoices and at least as high as the next reserved number.']];
-                    }
                     $this->db->prepare('UPDATE invoice_number_sequences SET next_number = ? WHERE bill_number_type = ?')
                         ->execute([$targets[$type], $type]);
                 }
