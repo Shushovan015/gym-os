@@ -1,14 +1,11 @@
 import { useEffect, useState } from "react";
 import type { SyntheticEvent } from "react";
-import { supabase } from "@src/Client/supabase";
-import { phpGet, phpPost, usePhpApi } from "@src/Client/phpApi";
-
+import { phpGet, phpPost } from "@src/Client/phpApi";
 type SummaryCard = {
   label: string;
   value: string;
   icon: string;
 };
-
 type ContactForm = {
   hero_badge: string;
   hero_title: string;
@@ -40,7 +37,6 @@ type ContactForm = {
   bottom_secondary_cta_link: string;
   summary_cards: SummaryCard[];
 };
-
 type FaqRow = {
   id: number;
   question: string;
@@ -48,15 +44,12 @@ type FaqRow = {
   sort_order: number;
   is_active: boolean;
 };
-
 const iconOptions = ["MessageCircle", "Clock3", "Users", "MapPin"];
-
 const emptyContent: ContactForm = {
   hero_badge: "Contact A&A Health Club",
   hero_title: "Let us plan your fitness journey",
   hero_description: "Reach out for membership details, coach consultation, or a free trial booking.",
-  hero_image:
-    "https://images.unsplash.com/photo-1517836357463-d25dfeac3438?q=80&w=1800&auto=format&fit=crop",
+  hero_image: "https://images.unsplash.com/photo-1517836357463-d25dfeac3438?q=80&w=1800&auto=format&fit=crop",
   cta_primary_text: "Book trial",
   cta_primary_link: "/contact",
   cta_secondary_text: "View pricing",
@@ -69,8 +62,7 @@ const emptyContent: ContactForm = {
   visit_text: "Visit during operating hours for a guided walkthrough.",
   form_note: "Form is currently UI-only. Connect backend/email next.",
   info_title: "Direct Contact",
-  info_description:
-    "Call, email, or visit the gym. We usually respond quickly during operating hours.",
+  info_description: "Call, email, or visit the gym. We usually respond quickly during operating hours.",
   form_title: "Send us a message",
   form_description: "Share your goal and schedule. Our team will suggest the right plan.",
   form_button_text: "Submit inquiry",
@@ -89,7 +81,6 @@ const emptyContent: ContactForm = {
     { label: "Location", value: "Butwal", icon: "MapPin" },
   ],
 };
-
 const normalizeSummaryCards = (value: any): SummaryCard[] => {
   if (!Array.isArray(value)) return emptyContent.summary_cards;
   const cleaned = value
@@ -101,31 +92,26 @@ const normalizeSummaryCards = (value: any): SummaryCard[] => {
     .filter((item: SummaryCard) => item.label && item.value);
   return cleaned.length ? cleaned : emptyContent.summary_cards;
 };
-
 function Label({ children }: { children: string }) {
   return <label className="text-xs font-semibold text-zinc-300">{children}</label>;
 }
-
 export default function AdminContact() {
   const [content, setContent] = useState<ContactForm>(emptyContent);
   const [faqs, setFaqs] = useState<FaqRow[]>([]);
-  const [faqForm, setFaqForm] = useState({ question: "", answer: "", sort_order: 0, is_active: true });
+  const [faqForm, setFaqForm] = useState({
+    question: "",
+    answer: "",
+    sort_order: 0,
+    is_active: true,
+  });
   const [faqEditId, setFaqEditId] = useState<number | null>(null);
   const [msg, setMsg] = useState("");
   const [saving, setSaving] = useState(false);
-
   const load = async () => {
-    const { content: c, faqs: f } = usePhpApi
-      ? await phpGet<{ content: Partial<ContactForm> | null; faqs: FaqRow[] }>("/studio/contact")
-      : await Promise.all([
-      supabase.from("contact_content").select("*").eq("id", 1).maybeSingle(),
-      supabase.from("contact_faqs").select("*").order("sort_order", { ascending: true }),
-    ]).then(([page, questions]) => {
-      const issue = page.error ?? questions.error;
-      if (issue) throw new Error(issue.message);
-      return { content: page.data as Partial<ContactForm> | null, faqs: questions.data as FaqRow[] | null };
-    });
-
+    const { content: c, faqs: f } = await phpGet<{
+      content: Partial<ContactForm> | null;
+      faqs: FaqRow[];
+    }>("/studio/contact");
     if (c) {
       setContent({
         ...emptyContent,
@@ -135,19 +121,15 @@ export default function AdminContact() {
     } else {
       setContent(emptyContent);
     }
-
     setFaqs((f as FaqRow[]) || []);
   };
-
   useEffect(() => {
     void load().catch((issue: Error) => setMsg(issue.message));
   }, []);
-
   const saveContent = async (e: SyntheticEvent<HTMLFormElement>) => {
     e.preventDefault();
     setSaving(true);
     setMsg("");
-
     const payload = {
       id: 1,
       ...content,
@@ -159,13 +141,11 @@ export default function AdminContact() {
         }))
         .filter((card) => card.label && card.value),
     };
-
     try {
-      if (usePhpApi) await phpPost("/studio/contact/save", { action: "content", content: payload });
-      else {
-        const { error } = await supabase.from("contact_content").upsert(payload, { onConflict: "id" });
-        if (error) throw new Error(error.message);
-      }
+      await phpPost("/studio/contact/save", {
+        action: "content",
+        content: payload,
+      });
       await load();
       setMsg("Contact content saved.");
     } catch (issue) {
@@ -174,17 +154,14 @@ export default function AdminContact() {
       setSaving(false);
     }
   };
-
   const saveFaq = async (e: SyntheticEvent<HTMLFormElement>) => {
     e.preventDefault();
     try {
-      if (usePhpApi) await phpPost("/studio/contact/save", { action: "faq", id: faqEditId, faq: faqForm });
-      else {
-        const { error } = faqEditId
-          ? await supabase.from("contact_faqs").update(faqForm).eq("id", faqEditId)
-          : await supabase.from("contact_faqs").insert(faqForm);
-        if (error) throw new Error(error.message);
-      }
+      await phpPost("/studio/contact/save", {
+        action: "faq",
+        id: faqEditId,
+        faq: faqForm,
+      });
       setFaqForm({ question: "", answer: "", sort_order: 0, is_active: true });
       setFaqEditId(null);
       await load();
@@ -193,7 +170,6 @@ export default function AdminContact() {
       setMsg(issue instanceof Error ? issue.message : "Could not save FAQ.");
     }
   };
-
   const onEditFaq = (row: FaqRow) => {
     setFaqEditId(row.id);
     setFaqForm({
@@ -203,21 +179,15 @@ export default function AdminContact() {
       is_active: row.is_active,
     });
   };
-
   const onDeleteFaq = async (id: number) => {
     try {
-      if (usePhpApi) await phpPost("/studio/contact/save", { action: "delete-faq", id });
-      else {
-        const { error } = await supabase.from("contact_faqs").delete().eq("id", id);
-        if (error) throw new Error(error.message);
-      }
+      await phpPost("/studio/contact/save", { action: "delete-faq", id });
       await load();
       setMsg("FAQ deleted.");
     } catch (issue) {
       setMsg(issue instanceof Error ? issue.message : "Could not delete FAQ.");
     }
   };
-
   const updateSummaryCard = (index: number, key: keyof SummaryCard, value: string) => {
     setContent((prev) => {
       const next = [...prev.summary_cards];
@@ -225,21 +195,18 @@ export default function AdminContact() {
       return { ...prev, summary_cards: next };
     });
   };
-
   const addSummaryCard = () => {
     setContent((prev) => ({
       ...prev,
       summary_cards: [...prev.summary_cards, { label: "", value: "", icon: "MessageCircle" }],
     }));
   };
-
   const removeSummaryCard = (index: number) => {
     setContent((prev) => ({
       ...prev,
       summary_cards: prev.summary_cards.filter((_, i) => i !== index),
     }));
   };
-
   return (
     <div className="space-y-6">
       <form onSubmit={saveContent} className="rounded-2xl bg-black/35 p-6 space-y-4">
@@ -247,36 +214,71 @@ export default function AdminContact() {
 
         <div className="pt-1 text-sm font-bold text-white">Hero</div>
         <Label>Hero Badge</Label>
-        <input className="w-full rounded-xl bg-white/10 px-4 py-3 text-white" value={content.hero_badge} onChange={(e) => setContent({ ...content, hero_badge: e.target.value })} />
+        <input
+          className="w-full rounded-xl bg-white/10 px-4 py-3 text-white"
+          value={content.hero_badge}
+          onChange={(e) => setContent({ ...content, hero_badge: e.target.value })}
+        />
 
-        <label htmlFor="contact-hero-title" className="text-xs font-semibold text-zinc-300">Hero Title</label>
-        <input id="contact-hero-title" className="w-full rounded-xl bg-white/10 px-4 py-3 text-white" value={content.hero_title} onChange={(e) => setContent({ ...content, hero_title: e.target.value })} />
+        <label htmlFor="contact-hero-title" className="text-xs font-semibold text-zinc-300">
+          Hero Title
+        </label>
+        <input
+          id="contact-hero-title"
+          className="w-full rounded-xl bg-white/10 px-4 py-3 text-white"
+          value={content.hero_title}
+          onChange={(e) => setContent({ ...content, hero_title: e.target.value })}
+        />
 
         <Label>Hero Description</Label>
-        <textarea className="w-full rounded-xl bg-white/10 px-4 py-3 text-white" value={content.hero_description} onChange={(e) => setContent({ ...content, hero_description: e.target.value })} />
+        <textarea
+          className="w-full rounded-xl bg-white/10 px-4 py-3 text-white"
+          value={content.hero_description}
+          onChange={(e) => setContent({ ...content, hero_description: e.target.value })}
+        />
 
         <Label>Hero Background Image URL</Label>
-        <input className="w-full rounded-xl bg-white/10 px-4 py-3 text-white" value={content.hero_image} onChange={(e) => setContent({ ...content, hero_image: e.target.value })} />
+        <input
+          className="w-full rounded-xl bg-white/10 px-4 py-3 text-white"
+          value={content.hero_image}
+          onChange={(e) => setContent({ ...content, hero_image: e.target.value })}
+        />
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
           <div className="space-y-1">
             <Label>Primary CTA Text</Label>
-            <input className="w-full rounded-xl bg-white/10 px-4 py-3 text-white" value={content.cta_primary_text} onChange={(e) => setContent({ ...content, cta_primary_text: e.target.value })} />
+            <input
+              className="w-full rounded-xl bg-white/10 px-4 py-3 text-white"
+              value={content.cta_primary_text}
+              onChange={(e) => setContent({ ...content, cta_primary_text: e.target.value })}
+            />
           </div>
           <div className="space-y-1">
             <Label>Primary CTA Link</Label>
-            <input className="w-full rounded-xl bg-white/10 px-4 py-3 text-white" value={content.cta_primary_link} onChange={(e) => setContent({ ...content, cta_primary_link: e.target.value })} />
+            <input
+              className="w-full rounded-xl bg-white/10 px-4 py-3 text-white"
+              value={content.cta_primary_link}
+              onChange={(e) => setContent({ ...content, cta_primary_link: e.target.value })}
+            />
           </div>
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
           <div className="space-y-1">
             <Label>Secondary CTA Text</Label>
-            <input className="w-full rounded-xl bg-white/10 px-4 py-3 text-white" value={content.cta_secondary_text} onChange={(e) => setContent({ ...content, cta_secondary_text: e.target.value })} />
+            <input
+              className="w-full rounded-xl bg-white/10 px-4 py-3 text-white"
+              value={content.cta_secondary_text}
+              onChange={(e) => setContent({ ...content, cta_secondary_text: e.target.value })}
+            />
           </div>
           <div className="space-y-1">
             <Label>Secondary CTA Link</Label>
-            <input className="w-full rounded-xl bg-white/10 px-4 py-3 text-white" value={content.cta_secondary_link} onChange={(e) => setContent({ ...content, cta_secondary_link: e.target.value })} />
+            <input
+              className="w-full rounded-xl bg-white/10 px-4 py-3 text-white"
+              value={content.cta_secondary_link}
+              onChange={(e) => setContent({ ...content, cta_secondary_link: e.target.value })}
+            />
           </div>
         </div>
 
@@ -292,15 +294,27 @@ export default function AdminContact() {
               <div key={idx} className="rounded-xl bg-white/5 p-3 grid grid-cols-1 md:grid-cols-3 gap-3">
                 <div className="space-y-1">
                   <Label>Label</Label>
-                  <input className="w-full rounded-lg bg-white/10 px-3 py-2 text-white" value={card.label} onChange={(e) => updateSummaryCard(idx, "label", e.target.value)} />
+                  <input
+                    className="w-full rounded-lg bg-white/10 px-3 py-2 text-white"
+                    value={card.label}
+                    onChange={(e) => updateSummaryCard(idx, "label", e.target.value)}
+                  />
                 </div>
                 <div className="space-y-1">
                   <Label>Value</Label>
-                  <input className="w-full rounded-lg bg-white/10 px-3 py-2 text-white" value={card.value} onChange={(e) => updateSummaryCard(idx, "value", e.target.value)} />
+                  <input
+                    className="w-full rounded-lg bg-white/10 px-3 py-2 text-white"
+                    value={card.value}
+                    onChange={(e) => updateSummaryCard(idx, "value", e.target.value)}
+                  />
                 </div>
                 <div className="space-y-1">
                   <Label>Icon</Label>
-                  <select className="w-full rounded-lg bg-white/10 px-3 py-2 text-white" value={card.icon} onChange={(e) => updateSummaryCard(idx, "icon", e.target.value)}>
+                  <select
+                    className="w-full rounded-lg bg-white/10 px-3 py-2 text-white"
+                    value={card.icon}
+                    onChange={(e) => updateSummaryCard(idx, "icon", e.target.value)}
+                  >
                     {iconOptions.map((opt) => (
                       <option key={opt} value={opt} className="bg-black">
                         {opt}
@@ -318,85 +332,185 @@ export default function AdminContact() {
 
         <div className="pt-1 text-sm font-bold text-white">Contact Info Block</div>
         <Label>Info Title</Label>
-        <input className="w-full rounded-xl bg-white/10 px-4 py-3 text-white" value={content.info_title} onChange={(e) => setContent({ ...content, info_title: e.target.value })} />
+        <input
+          className="w-full rounded-xl bg-white/10 px-4 py-3 text-white"
+          value={content.info_title}
+          onChange={(e) => setContent({ ...content, info_title: e.target.value })}
+        />
 
         <Label>Info Description</Label>
-        <textarea className="w-full rounded-xl bg-white/10 px-4 py-3 text-white" value={content.info_description} onChange={(e) => setContent({ ...content, info_description: e.target.value })} />
+        <textarea
+          className="w-full rounded-xl bg-white/10 px-4 py-3 text-white"
+          value={content.info_description}
+          onChange={(e) => setContent({ ...content, info_description: e.target.value })}
+        />
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
           <div className="space-y-1">
             <Label>Phone</Label>
-            <input className="w-full rounded-xl bg-white/10 px-4 py-3 text-white" value={content.phone} onChange={(e) => setContent({ ...content, phone: e.target.value })} />
+            <input
+              className="w-full rounded-xl bg-white/10 px-4 py-3 text-white"
+              value={content.phone}
+              onChange={(e) => setContent({ ...content, phone: e.target.value })}
+            />
           </div>
           <div className="space-y-1">
             <Label>Email</Label>
-            <input className="w-full rounded-xl bg-white/10 px-4 py-3 text-white" value={content.email} onChange={(e) => setContent({ ...content, email: e.target.value })} />
+            <input
+              className="w-full rounded-xl bg-white/10 px-4 py-3 text-white"
+              value={content.email}
+              onChange={(e) => setContent({ ...content, email: e.target.value })}
+            />
           </div>
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
           <div className="space-y-1">
             <Label>Hours</Label>
-            <input className="w-full rounded-xl bg-white/10 px-4 py-3 text-white" value={content.hours} onChange={(e) => setContent({ ...content, hours: e.target.value })} />
+            <input
+              className="w-full rounded-xl bg-white/10 px-4 py-3 text-white"
+              value={content.hours}
+              onChange={(e) => setContent({ ...content, hours: e.target.value })}
+            />
           </div>
           <div className="space-y-1">
             <Label>Location</Label>
-            <input className="w-full rounded-xl bg-white/10 px-4 py-3 text-white" value={content.location} onChange={(e) => setContent({ ...content, location: e.target.value })} />
+            <input
+              className="w-full rounded-xl bg-white/10 px-4 py-3 text-white"
+              value={content.location}
+              onChange={(e) => setContent({ ...content, location: e.target.value })}
+            />
           </div>
         </div>
 
         <Label>Google Maps Embed URL</Label>
-        <input className="w-full rounded-xl bg-white/10 px-4 py-3 text-white" value={content.map_embed_url} onChange={(e) => setContent({ ...content, map_embed_url: e.target.value })} />
+        <input
+          className="w-full rounded-xl bg-white/10 px-4 py-3 text-white"
+          value={content.map_embed_url}
+          onChange={(e) => setContent({ ...content, map_embed_url: e.target.value })}
+        />
 
         <Label>Visit Text</Label>
-        <textarea className="w-full rounded-xl bg-white/10 px-4 py-3 text-white" value={content.visit_text} onChange={(e) => setContent({ ...content, visit_text: e.target.value })} />
+        <textarea
+          className="w-full rounded-xl bg-white/10 px-4 py-3 text-white"
+          value={content.visit_text}
+          onChange={(e) => setContent({ ...content, visit_text: e.target.value })}
+        />
 
         <div className="pt-1 text-sm font-bold text-white">Form Block</div>
         <Label>Form Title</Label>
-        <input className="w-full rounded-xl bg-white/10 px-4 py-3 text-white" value={content.form_title} onChange={(e) => setContent({ ...content, form_title: e.target.value })} />
+        <input
+          className="w-full rounded-xl bg-white/10 px-4 py-3 text-white"
+          value={content.form_title}
+          onChange={(e) => setContent({ ...content, form_title: e.target.value })}
+        />
 
         <Label>Form Description</Label>
-        <textarea className="w-full rounded-xl bg-white/10 px-4 py-3 text-white" value={content.form_description} onChange={(e) => setContent({ ...content, form_description: e.target.value })} />
+        <textarea
+          className="w-full rounded-xl bg-white/10 px-4 py-3 text-white"
+          value={content.form_description}
+          onChange={(e) => setContent({ ...content, form_description: e.target.value })}
+        />
 
         <Label>Form Button Text</Label>
-        <input className="w-full rounded-xl bg-white/10 px-4 py-3 text-white" value={content.form_button_text} onChange={(e) => setContent({ ...content, form_button_text: e.target.value })} />
+        <input
+          className="w-full rounded-xl bg-white/10 px-4 py-3 text-white"
+          value={content.form_button_text}
+          onChange={(e) => setContent({ ...content, form_button_text: e.target.value })}
+        />
 
         <Label>Form Note</Label>
-        <input className="w-full rounded-xl bg-white/10 px-4 py-3 text-white" value={content.form_note} onChange={(e) => setContent({ ...content, form_note: e.target.value })} />
+        <input
+          className="w-full rounded-xl bg-white/10 px-4 py-3 text-white"
+          value={content.form_note}
+          onChange={(e) => setContent({ ...content, form_note: e.target.value })}
+        />
 
         <div className="pt-1 text-sm font-bold text-white">FAQ Section Headings</div>
         <Label>FAQ Title</Label>
-        <input className="w-full rounded-xl bg-white/10 px-4 py-3 text-white" value={content.faq_title} onChange={(e) => setContent({ ...content, faq_title: e.target.value })} />
+        <input
+          className="w-full rounded-xl bg-white/10 px-4 py-3 text-white"
+          value={content.faq_title}
+          onChange={(e) => setContent({ ...content, faq_title: e.target.value })}
+        />
 
         <Label>FAQ Description</Label>
-        <textarea className="w-full rounded-xl bg-white/10 px-4 py-3 text-white" value={content.faq_description} onChange={(e) => setContent({ ...content, faq_description: e.target.value })} />
+        <textarea
+          className="w-full rounded-xl bg-white/10 px-4 py-3 text-white"
+          value={content.faq_description}
+          onChange={(e) => setContent({ ...content, faq_description: e.target.value })}
+        />
 
         <div className="pt-1 text-sm font-bold text-white">Bottom CTA</div>
         <Label>Bottom CTA Title</Label>
-        <input className="w-full rounded-xl bg-white/10 px-4 py-3 text-white" value={content.bottom_cta_title} onChange={(e) => setContent({ ...content, bottom_cta_title: e.target.value })} />
+        <input
+          className="w-full rounded-xl bg-white/10 px-4 py-3 text-white"
+          value={content.bottom_cta_title}
+          onChange={(e) => setContent({ ...content, bottom_cta_title: e.target.value })}
+        />
 
         <Label>Bottom CTA Description</Label>
-        <textarea className="w-full rounded-xl bg-white/10 px-4 py-3 text-white" value={content.bottom_cta_description} onChange={(e) => setContent({ ...content, bottom_cta_description: e.target.value })} />
+        <textarea
+          className="w-full rounded-xl bg-white/10 px-4 py-3 text-white"
+          value={content.bottom_cta_description}
+          onChange={(e) => setContent({ ...content, bottom_cta_description: e.target.value })}
+        />
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
           <div className="space-y-1">
             <Label>Bottom Primary CTA Text</Label>
-            <input className="w-full rounded-xl bg-white/10 px-4 py-3 text-white" value={content.bottom_primary_cta_text} onChange={(e) => setContent({ ...content, bottom_primary_cta_text: e.target.value })} />
+            <input
+              className="w-full rounded-xl bg-white/10 px-4 py-3 text-white"
+              value={content.bottom_primary_cta_text}
+              onChange={(e) =>
+                setContent({
+                  ...content,
+                  bottom_primary_cta_text: e.target.value,
+                })
+              }
+            />
           </div>
           <div className="space-y-1">
             <Label>Bottom Primary CTA Link</Label>
-            <input className="w-full rounded-xl bg-white/10 px-4 py-3 text-white" value={content.bottom_primary_cta_link} onChange={(e) => setContent({ ...content, bottom_primary_cta_link: e.target.value })} />
+            <input
+              className="w-full rounded-xl bg-white/10 px-4 py-3 text-white"
+              value={content.bottom_primary_cta_link}
+              onChange={(e) =>
+                setContent({
+                  ...content,
+                  bottom_primary_cta_link: e.target.value,
+                })
+              }
+            />
           </div>
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
           <div className="space-y-1">
             <Label>Bottom Secondary CTA Text</Label>
-            <input className="w-full rounded-xl bg-white/10 px-4 py-3 text-white" value={content.bottom_secondary_cta_text} onChange={(e) => setContent({ ...content, bottom_secondary_cta_text: e.target.value })} />
+            <input
+              className="w-full rounded-xl bg-white/10 px-4 py-3 text-white"
+              value={content.bottom_secondary_cta_text}
+              onChange={(e) =>
+                setContent({
+                  ...content,
+                  bottom_secondary_cta_text: e.target.value,
+                })
+              }
+            />
           </div>
           <div className="space-y-1">
             <Label>Bottom Secondary CTA Link</Label>
-            <input className="w-full rounded-xl bg-white/10 px-4 py-3 text-white" value={content.bottom_secondary_cta_link} onChange={(e) => setContent({ ...content, bottom_secondary_cta_link: e.target.value })} />
+            <input
+              className="w-full rounded-xl bg-white/10 px-4 py-3 text-white"
+              value={content.bottom_secondary_cta_link}
+              onChange={(e) =>
+                setContent({
+                  ...content,
+                  bottom_secondary_cta_link: e.target.value,
+                })
+              }
+            />
           </div>
         </div>
 
@@ -411,22 +525,33 @@ export default function AdminContact() {
           <h2 className="text-xl font-black text-white">{faqEditId ? "Edit" : "Add"} FAQ</h2>
 
           <Label>Question</Label>
-          <input className="w-full rounded-xl bg-white/10 px-4 py-3 text-white" value={faqForm.question} onChange={(e) => setFaqForm({ ...faqForm, question: e.target.value })} />
+          <input
+            className="w-full rounded-xl bg-white/10 px-4 py-3 text-white"
+            value={faqForm.question}
+            onChange={(e) => setFaqForm({ ...faqForm, question: e.target.value })}
+          />
 
           <Label>Answer</Label>
-          <textarea className="w-full rounded-xl bg-white/10 px-4 py-3 text-white" value={faqForm.answer} onChange={(e) => setFaqForm({ ...faqForm, answer: e.target.value })} />
+          <textarea
+            className="w-full rounded-xl bg-white/10 px-4 py-3 text-white"
+            value={faqForm.answer}
+            onChange={(e) => setFaqForm({ ...faqForm, answer: e.target.value })}
+          />
 
           <Label>Sort Order</Label>
-          <input type="number" className="w-full rounded-xl bg-white/10 px-4 py-3 text-white" value={faqForm.sort_order} onChange={(e) => setFaqForm({ ...faqForm, sort_order: Number(e.target.value) })} />
+          <input
+            type="number"
+            className="w-full rounded-xl bg-white/10 px-4 py-3 text-white"
+            value={faqForm.sort_order}
+            onChange={(e) => setFaqForm({ ...faqForm, sort_order: Number(e.target.value) })}
+          />
 
           <label className="flex items-center gap-2 text-zinc-200">
             <input type="checkbox" checked={faqForm.is_active} onChange={(e) => setFaqForm({ ...faqForm, is_active: e.target.checked })} />
             Active
           </label>
 
-          <button className="rounded-xl bg-white px-5 py-3 font-black text-black">
-            {faqEditId ? "Update FAQ" : "Create FAQ"}
-          </button>
+          <button className="rounded-xl bg-white px-5 py-3 font-black text-black">{faqEditId ? "Update FAQ" : "Create FAQ"}</button>
         </form>
 
         <div className="rounded-2xl bg-black/35 p-6 space-y-3">
@@ -435,7 +560,9 @@ export default function AdminContact() {
             <div key={f.id} className="rounded-xl bg-white/6 p-4">
               <div className="text-white font-bold">{f.question}</div>
               <div className="text-zinc-300 text-sm mt-1">{f.answer}</div>
-              <div className="text-xs text-zinc-400 mt-1">order: {f.sort_order} | {f.is_active ? "active" : "inactive"}</div>
+              <div className="text-xs text-zinc-400 mt-1">
+                order: {f.sort_order} | {f.is_active ? "active" : "inactive"}
+              </div>
               <div className="mt-3 flex gap-2">
                 <button type="button" onClick={() => onEditFaq(f)} className="rounded-lg bg-white/10 px-3 py-1 text-white">
                   Edit

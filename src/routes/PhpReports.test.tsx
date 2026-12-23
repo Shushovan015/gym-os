@@ -2,28 +2,26 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import AdminReports from "../pages/admin/AdminReports";
 import { getNepalTodayAdDate } from "../pages/admin/adminUtils";
-
-vi.hoisted(() => vi.stubEnv("VITE_GYM_BACKEND", "php"));
-vi.mock("@src/Client/supabase", () => ({
-  supabase: new Proxy({}, { get: () => { throw new Error("Unexpected legacy report access"); } }),
-}));
-
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
 });
-
 it("loads the Nepal-local monthly report through PHP and prints the selected report", async () => {
   const today = getNepalTodayAdDate();
-  const request = vi.fn(async (_url: string) => new Response(JSON.stringify({
-    settings: { gym_name: "Fixture Gym" },
-    members: [],
-    invoices: [],
-    items: [],
-    payments: [],
-    products: [],
-    variants: [],
-  })));
+  const request = vi.fn(
+    async (_url: string) =>
+      new Response(
+        JSON.stringify({
+          settings: { gym_name: "Fixture Gym" },
+          members: [],
+          invoices: [],
+          items: [],
+          payments: [],
+          products: [],
+          variants: [],
+        }),
+      ),
+  );
   const print = vi.fn();
   vi.stubGlobal("fetch", request);
   vi.stubGlobal("print", print);

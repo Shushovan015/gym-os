@@ -1,8 +1,7 @@
 import { Link } from "react-router-dom";
 import { useEffect, useMemo, useState } from "react";
 import { Save, UploadCloud } from "lucide-react";
-import { supabase } from "@src/Client/supabase";
-import { phpGet, phpPost, usePhpApi } from "@src/Client/phpApi";
+import { phpGet, phpPost } from "@src/Client/phpApi";
 import {
   AdminBadge,
   AdminButton,
@@ -18,21 +17,23 @@ import {
 import type { AdminSettings as AdminSettingsType, MembershipType } from "./adminTypes";
 import { defaultAdminSettings, WEEKDAYS } from "./adminUtils";
 import { membershipTypes } from "./adminTypes";
-import BackupRestorePanel from "./BackupRestorePanel";
 import PhpBackupPanel from "./PhpBackupPanel";
-
 type SettingsErrors = Partial<Record<keyof AdminSettingsType, string>>;
-type PhpSettings = { settings: AdminSettingsType; smtpConfigured: boolean; memberWebhookConfigured: boolean };
-
-
-const membershipOptions = membershipTypes.map((value) => ({ value, label: value.charAt(0).toUpperCase() + value.slice(1) }));
+type PhpSettings = {
+  settings: AdminSettingsType;
+  smtpConfigured: boolean;
+  memberWebhookConfigured: boolean;
+};
+const membershipOptions = membershipTypes.map((value) => ({
+  value,
+  label: value.charAt(0).toUpperCase() + value.slice(1),
+}));
 const warningOptions = [
   { value: 7, label: "7 days" },
   { value: 15, label: "15 days" },
   { value: 30, label: "30 days" },
 ];
 const dayOptions = WEEKDAYS.map((label, value) => ({ value, label }));
-
 function validateSettings(form: AdminSettingsType) {
   const errors: SettingsErrors = {};
   if (!form.gym_name.trim()) errors.gym_name = "Gym name is required.";
@@ -46,16 +47,19 @@ function validateSettings(form: AdminSettingsType) {
   if (!/^[A-Z0-9-]{1,12}$/.test(form.invoice_prefix)) errors.invoice_prefix = "Use 1-12 uppercase letters, numbers or hyphens.";
   if (!/^[A-Z]{3}$/.test(form.currency_code)) errors.currency_code = "Use a three-letter currency code.";
   if (form.tax_rate_basis_points < 0 || form.tax_rate_basis_points > 10000) errors.tax_rate_basis_points = "Tax rate must be between 0% and 100%.";
-  if (!Number.isSafeInteger(form.cash_bill_number) || form.cash_bill_number < 1 || form.cash_bill_number >= Number.MAX_SAFE_INTEGER) errors.cash_bill_number = "Enter a positive whole number.";
-  if (!Number.isSafeInteger(form.mobile_banking_bill_number) || form.mobile_banking_bill_number < 1 || form.mobile_banking_bill_number >= Number.MAX_SAFE_INTEGER) errors.mobile_banking_bill_number = "Enter a positive whole number.";
-  if (!usePhpApi && form.bill_sender_email && !/^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(form.bill_sender_email.trim())) errors.bill_sender_email = "Enter a valid Gmail or Google Workspace email address.";
+  if (!Number.isSafeInteger(form.cash_bill_number) || form.cash_bill_number < 1 || form.cash_bill_number >= Number.MAX_SAFE_INTEGER)
+    errors.cash_bill_number = "Enter a positive whole number.";
+  if (
+    !Number.isSafeInteger(form.mobile_banking_bill_number) ||
+    form.mobile_banking_bill_number < 1 ||
+    form.mobile_banking_bill_number >= Number.MAX_SAFE_INTEGER
+  )
+    errors.mobile_banking_bill_number = "Enter a positive whole number.";
   return errors;
 }
-
 function hasErrors(errors: SettingsErrors) {
   return Object.values(errors).some(Boolean);
 }
-
 export default function AdminSettings() {
   const [form, setForm] = useState<AdminSettingsType>(defaultAdminSettings);
   const [saved, setSaved] = useState<AdminSettingsType>(defaultAdminSettings);
@@ -66,72 +70,46 @@ export default function AdminSettings() {
   const [loadWarning, setLoadWarning] = useState("");
   const [smtpConfigured, setSmtpConfigured] = useState(false);
   const [memberWebhookConfigured, setMemberWebhookConfigured] = useState(false);
-
   useEffect(() => {
     let alive = true;
-    if (usePhpApi) {
-      void phpGet<PhpSettings>("/admin/settings").then(({ settings, smtpConfigured: ready, memberWebhookConfigured: webhook }) => {
+    void phpGet<PhpSettings>("/admin/settings")
+      .then(({ settings, smtpConfigured: ready, memberWebhookConfigured: webhook }) => {
         if (!alive) return;
-        const next = { ...defaultAdminSettings, ...settings, cash_bill_number: settings.cash_bill_number ?? settings.invoice_start_number ?? 1, mobile_banking_bill_number: settings.mobile_banking_bill_number ?? settings.cash_bill_number ?? settings.invoice_start_number ?? 1 };
+        const next = {
+          ...defaultAdminSettings,
+          ...settings,
+          cash_bill_number: settings.cash_bill_number ?? settings.invoice_start_number ?? 1,
+          mobile_banking_bill_number: settings.mobile_banking_bill_number ?? settings.cash_bill_number ?? settings.invoice_start_number ?? 1,
+        };
         setForm(next);
         setSaved(next);
         setSmtpConfigured(ready);
         setMemberWebhookConfigured(webhook);
-      }).catch((issue: Error) => {
+      })
+      .catch((issue: Error) => {
         if (alive) setLoadWarning(issue.message);
-      }).finally(() => {
+      })
+      .finally(() => {
         if (alive) setLoading(false);
       });
-      return () => { alive = false; };
-    }
-
-    supabase
-      .from("admin_settings")
-      .select("*")
-      .eq("id", 1)
-      .maybeSingle()
-      .then(({ data, error }) => {
-        if (!alive) return;
-        if (error) {
-          setLoadWarning(
-            "Admin settings table is not available yet. Apply supabase/admin_settings_setup.sql to persist settings."
-          );
-          setForm(defaultAdminSettings);
-          setSaved(defaultAdminSettings);
-        } else {
-          const loaded = (data as AdminSettingsType | null) ?? defaultAdminSettings;
-          const next = { ...defaultAdminSettings, ...loaded, cash_bill_number: loaded.cash_bill_number ?? loaded.invoice_start_number ?? 1, mobile_banking_bill_number: loaded.mobile_banking_bill_number ?? loaded.cash_bill_number ?? loaded.invoice_start_number ?? 1 };
-          setForm(next);
-          setSaved(next);
-        }
-        setLoading(false);
-      });
-
     return () => {
       alive = false;
     };
   }, []);
-
   const isDirty = useMemo(() => JSON.stringify(form) !== JSON.stringify(saved), [form, saved]);
-
   const update = <K extends keyof AdminSettingsType>(key: K, value: AdminSettingsType[K]) => {
     setForm((current) => ({ ...current, [key]: value }));
     setErrors((current) => ({ ...current, [key]: undefined }));
   };
-
   const save = async () => {
     const nextErrors = validateSettings(form);
     setErrors(nextErrors);
     setMessage("");
     if (hasErrors(nextErrors)) return;
-
     if (form.weekly_closing_day !== saved.weekly_closing_day) {
-      const confirmed = window.confirm(
-        "Changing the weekly closing day affects attendance availability. Save this change?"
-      );
+      const confirmed = window.confirm("Changing the weekly closing day affects attendance availability. Save this change?");
       if (!confirmed) return;
     }
-
     setSaving(true);
     const payload = {
       id: 1,
@@ -148,12 +126,12 @@ export default function AdminSettings() {
       date_display_preference: "bs",
       attendance_holiday_lock: form.attendance_holiday_lock,
       invoice_prefix: form.invoice_prefix.trim().toUpperCase(),
-      ...(!usePhpApi || form.cash_bill_number !== saved.cash_bill_number ? { invoice_start_number: form.cash_bill_number } : {}),
-      ...(usePhpApi ? {
+      ...(form.cash_bill_number !== saved.cash_bill_number ? { invoice_start_number: form.cash_bill_number } : {}),
+      ...{
         ...(form.cash_bill_number !== saved.cash_bill_number ? { cash_bill_number: form.cash_bill_number } : {}),
         ...(form.mobile_banking_bill_number !== saved.mobile_banking_bill_number ? { mobile_banking_bill_number: form.mobile_banking_bill_number } : {}),
-      } : {}),
-      ...(!usePhpApi ? { bill_sender_email: form.bill_sender_email?.trim() || null } : {}),
+      },
+      ...{},
       currency_code: form.currency_code.trim().toUpperCase(),
       currency_minor_unit: form.currency_minor_unit,
       tax_enabled: form.tax_enabled,
@@ -163,20 +141,18 @@ export default function AdminSettings() {
       receipt_footer: form.receipt_footer.trim(),
       allow_negative_stock: form.allow_negative_stock,
     };
-
     try {
-      const data = usePhpApi
-        ? await phpPost<PhpSettings>("/admin/settings/save", payload).then((response) => {
-          setSmtpConfigured(response.smtpConfigured);
-          setMemberWebhookConfigured(response.memberWebhookConfigured);
-          return response.settings;
-        })
-        : await supabase.from("admin_settings").upsert(payload, { onConflict: "id" }).select("*").single()
-          .then(({ data: updated, error }) => {
-            if (error) throw new Error(error.message);
-            return updated as AdminSettingsType;
-          });
-      const next = { ...defaultAdminSettings, ...data, cash_bill_number: data.cash_bill_number ?? data.invoice_start_number ?? form.cash_bill_number, mobile_banking_bill_number: data.mobile_banking_bill_number ?? form.mobile_banking_bill_number };
+      const data = await phpPost<PhpSettings>("/admin/settings/save", payload).then((response) => {
+        setSmtpConfigured(response.smtpConfigured);
+        setMemberWebhookConfigured(response.memberWebhookConfigured);
+        return response.settings;
+      });
+      const next = {
+        ...defaultAdminSettings,
+        ...data,
+        cash_bill_number: data.cash_bill_number ?? data.invoice_start_number ?? form.cash_bill_number,
+        mobile_banking_bill_number: data.mobile_banking_bill_number ?? form.mobile_banking_bill_number,
+      };
       setForm(next);
       setSaved(next);
       setMessage("Settings saved.");
@@ -186,7 +162,6 @@ export default function AdminSettings() {
       setSaving(false);
     }
   };
-
   return (
     <div className="space-y-6">
       <AdminPageHeader
@@ -194,7 +169,7 @@ export default function AdminSettings() {
         title="Single-gym settings"
         description="Operational settings that affect this A&A Health Club admin workspace. Sensitive server keys are never shown here."
         actions={
-          <AdminButton type="button" variant="primary" onClick={save} disabled={saving || loading || !isDirty || Boolean(usePhpApi && loadWarning)}>
+          <AdminButton type="button" variant="primary" onClick={save} disabled={saving || loading || !isDirty || Boolean(loadWarning)}>
             <Save className="h-4 w-4" />
             {saving ? "Saving..." : "Save changes"}
           </AdminButton>
@@ -205,7 +180,7 @@ export default function AdminSettings() {
       {message ? <AdminNotice tone={message === "Settings saved." ? "success" : "danger"}>{message}</AdminNotice> : null}
       {isDirty ? <AdminNotice tone="warning">You have unsaved settings changes.</AdminNotice> : null}
 
-      {usePhpApi ? <PhpBackupPanel /> : <BackupRestorePanel />}
+      {<PhpBackupPanel />}
 
       <div className="grid grid-cols-1 gap-6 xl:grid-cols-[1.35fr_0.65fr]">
         <div className="space-y-6">
@@ -250,24 +225,81 @@ export default function AdminSettings() {
                   onChange={(event) => update("expiry_warning_days", Number(event.target.value))}
                 />
               </AdminField>
-              <AdminField label="Date system" hint="All dates and calendars throughout admin use Bikram Sambat."><AdminInput value="Nepali calendar (BS)" readOnly /></AdminField>
+              <AdminField label="Date system" hint="All dates and calendars throughout admin use Bikram Sambat.">
+                <AdminInput value="Nepali calendar (BS)" readOnly />
+              </AdminField>
             </div>
           </AdminCard>
 
           <AdminCard>
             <AdminSectionTitle title="Billing and inventory" description="Currency, tax, invoice numbering and stock safeguards." />
             <div className="mt-5 grid grid-cols-1 gap-4 md:grid-cols-2">
-              {!usePhpApi && <AdminField label="Bill sender email" error={errors.bill_sender_email} hint="Your Gmail / Google Workspace address. Must match the server's GMAIL_USER. The App Password belongs only in the server environment file."><AdminInput type="email" value={form.bill_sender_email ?? ""} onChange={(event) => update("bill_sender_email", event.target.value)} placeholder="yourgym@gmail.com" /></AdminField>}
-              <AdminField label="Invoice prefix" error={errors.invoice_prefix}><AdminInput value={form.invoice_prefix} onChange={(event) => update("invoice_prefix", event.target.value.toUpperCase())} /></AdminField>
-              <AdminField label="Currency code" error={errors.currency_code}><AdminInput maxLength={3} value={form.currency_code} onChange={(event) => update("currency_code", event.target.value.toUpperCase())} /></AdminField>
-              <AdminField label="Tax behavior"><AdminSelect options={[{value:"false",label:"Tax disabled"},{value:"true",label:"Tax enabled"}]} value={String(form.tax_enabled)} onChange={(event) => update("tax_enabled", event.target.value === "true")} /></AdminField>
-              <AdminField label="Tax label"><AdminInput value={form.tax_label} onChange={(event) => update("tax_label", event.target.value)} /></AdminField>
-              <AdminField label="Tax rate (%)" error={errors.tax_rate_basis_points}><AdminInput type="number" min={0} max={100} step="0.01" value={form.tax_rate_basis_points / 100} onChange={(event) => update("tax_rate_basis_points", Math.round(Number(event.target.value) * 100))} /></AdminField>
-              <AdminField label="PAN / VAT number"><AdminInput value={form.pan_vat_number ?? ""} onChange={(event) => update("pan_vat_number", event.target.value)} /></AdminField>
-              <AdminField label="Cash Bill Number" error={errors.cash_bill_number} hint="Next bill number for cash payments."><AdminInput type="number" min={1} max={Number.MAX_SAFE_INTEGER - 1} step={1} value={form.cash_bill_number} onChange={(event) => update("cash_bill_number", Number(event.target.value))} /></AdminField>
-              <AdminField label="Mobile Banking Bill Number" error={errors.mobile_banking_bill_number} hint="Next bill number for mobile banking payments."><AdminInput type="number" min={1} max={Number.MAX_SAFE_INTEGER - 1} step={1} value={form.mobile_banking_bill_number} onChange={(event) => update("mobile_banking_bill_number", Number(event.target.value))} /></AdminField>
-              <AdminField label="Receipt footer"><AdminTextarea value={form.receipt_footer} onChange={(event) => update("receipt_footer", event.target.value)} /></AdminField>
-              <AdminField label="Negative inventory"><AdminSelect options={[{value:"false",label:"Prevent negative stock"},{value:"true",label:"Allow negative stock"}]} value={String(form.allow_negative_stock)} onChange={(event) => update("allow_negative_stock", event.target.value === "true")} /></AdminField>
+              {false}
+              <AdminField label="Invoice prefix" error={errors.invoice_prefix}>
+                <AdminInput value={form.invoice_prefix} onChange={(event) => update("invoice_prefix", event.target.value.toUpperCase())} />
+              </AdminField>
+              <AdminField label="Currency code" error={errors.currency_code}>
+                <AdminInput maxLength={3} value={form.currency_code} onChange={(event) => update("currency_code", event.target.value.toUpperCase())} />
+              </AdminField>
+              <AdminField label="Tax behavior">
+                <AdminSelect
+                  options={[
+                    { value: "false", label: "Tax disabled" },
+                    { value: "true", label: "Tax enabled" },
+                  ]}
+                  value={String(form.tax_enabled)}
+                  onChange={(event) => update("tax_enabled", event.target.value === "true")}
+                />
+              </AdminField>
+              <AdminField label="Tax label">
+                <AdminInput value={form.tax_label} onChange={(event) => update("tax_label", event.target.value)} />
+              </AdminField>
+              <AdminField label="Tax rate (%)" error={errors.tax_rate_basis_points}>
+                <AdminInput
+                  type="number"
+                  min={0}
+                  max={100}
+                  step="0.01"
+                  value={form.tax_rate_basis_points / 100}
+                  onChange={(event) => update("tax_rate_basis_points", Math.round(Number(event.target.value) * 100))}
+                />
+              </AdminField>
+              <AdminField label="PAN / VAT number">
+                <AdminInput value={form.pan_vat_number ?? ""} onChange={(event) => update("pan_vat_number", event.target.value)} />
+              </AdminField>
+              <AdminField label="Cash Bill Number" error={errors.cash_bill_number} hint="Next bill number for cash payments.">
+                <AdminInput
+                  type="number"
+                  min={1}
+                  max={Number.MAX_SAFE_INTEGER - 1}
+                  step={1}
+                  value={form.cash_bill_number}
+                  onChange={(event) => update("cash_bill_number", Number(event.target.value))}
+                />
+              </AdminField>
+              <AdminField label="Mobile Banking Bill Number" error={errors.mobile_banking_bill_number} hint="Next bill number for mobile banking payments.">
+                <AdminInput
+                  type="number"
+                  min={1}
+                  max={Number.MAX_SAFE_INTEGER - 1}
+                  step={1}
+                  value={form.mobile_banking_bill_number}
+                  onChange={(event) => update("mobile_banking_bill_number", Number(event.target.value))}
+                />
+              </AdminField>
+              <AdminField label="Receipt footer">
+                <AdminTextarea value={form.receipt_footer} onChange={(event) => update("receipt_footer", event.target.value)} />
+              </AdminField>
+              <AdminField label="Negative inventory">
+                <AdminSelect
+                  options={[
+                    { value: "false", label: "Prevent negative stock" },
+                    { value: "true", label: "Allow negative stock" },
+                  ]}
+                  value={String(form.allow_negative_stock)}
+                  onChange={(event) => update("allow_negative_stock", event.target.value === "true")}
+                />
+              </AdminField>
             </div>
           </AdminCard>
 
@@ -305,30 +337,28 @@ export default function AdminSettings() {
         </div>
 
         <div className="space-y-6">
-          {usePhpApi && <AdminCard>
-            <AdminSectionTitle title="Notification status" />
-            <div className="mt-5 flex items-center justify-between gap-3 rounded-lg border border-slate-800 bg-slate-900/60 p-3">
-              <span className="text-sm text-slate-300">Invoice email (SMTP)</span>
-              <AdminBadge tone={smtpConfigured ? "success" : "muted"}>{smtpConfigured ? "Configured" : "Not configured"}</AdminBadge>
-            </div>
-            <div className="mt-3 flex items-center justify-between gap-3 rounded-lg border border-slate-800 bg-slate-900/60 p-3">
-              <span className="text-sm text-slate-300">Member webhook</span>
-              <AdminBadge tone={memberWebhookConfigured ? "success" : "muted"}>{memberWebhookConfigured ? "Configured" : "Not configured"}</AdminBadge>
-            </div>
-          </AdminCard>}
+          {
+            <AdminCard>
+              <AdminSectionTitle title="Notification status" />
+              <div className="mt-5 flex items-center justify-between gap-3 rounded-lg border border-slate-800 bg-slate-900/60 p-3">
+                <span className="text-sm text-slate-300">Invoice email (SMTP)</span>
+                <AdminBadge tone={smtpConfigured ? "success" : "muted"}>{smtpConfigured ? "Configured" : "Not configured"}</AdminBadge>
+              </div>
+              <div className="mt-3 flex items-center justify-between gap-3 rounded-lg border border-slate-800 bg-slate-900/60 p-3">
+                <span className="text-sm text-slate-300">Member webhook</span>
+                <AdminBadge tone={memberWebhookConfigured ? "success" : "muted"}>{memberWebhookConfigured ? "Configured" : "Not configured"}</AdminBadge>
+              </div>
+            </AdminCard>
+          }
 
           <AdminCard>
             <AdminSectionTitle title="Admin account and security" />
             <div className="mt-5 space-y-3 text-sm text-slate-400">
-              {usePhpApi ? <div className="rounded-lg border border-slate-800 bg-slate-900/60 p-3">
-                Access uses PHP sessions and MariaDB staff roles. Manage accounts with the server-side account command.
-              </div> : <><div className="rounded-lg border border-slate-800 bg-slate-900/60 p-3">
-                Admin access is still enforced by Supabase Auth plus the `profiles.role = admin` check.
-              </div>
-              <div className="rounded-lg border border-slate-800 bg-slate-900/60 p-3">
-                RLS policies must stay enabled for member, attendance, holiday and settings tables.
-              </div>
-              </>}
+              {
+                <div className="rounded-lg border border-slate-800 bg-slate-900/60 p-3">
+                  Access uses PHP sessions and MariaDB staff roles. Manage accounts with the server-side account command.
+                </div>
+              }
             </div>
           </AdminCard>
 
@@ -339,7 +369,9 @@ export default function AdminSettings() {
                 <UploadCloud className="mt-0.5 h-4 w-4 shrink-0 text-amber-300" />
                 CSV member import remains available from the Members page and uses the existing template.
               </div>
-              <Link to="/admin/legacy-import" className="inline-block font-semibold text-amber-300 underline">Open Legacy SQL Import</Link>
+              <Link to="/admin/legacy-import" className="inline-block font-semibold text-amber-300 underline">
+                Open Legacy SQL Import
+              </Link>
             </div>
           </AdminCard>
         </div>

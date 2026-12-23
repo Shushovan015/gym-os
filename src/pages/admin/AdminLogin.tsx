@@ -2,12 +2,10 @@ import { useCallback, useState } from "react";
 import type { FormEvent } from "react";
 import { useNavigate } from "react-router-dom";
 import { Eye, EyeOff, LockKeyhole, ShieldCheck } from "lucide-react";
-import { supabase } from "@src/Client/supabase";
-import { PhpApiError, phpSignIn, usePhpApi } from "@src/Client/phpApi";
+import { PhpApiError, phpSignIn } from "@src/Client/phpApi";
 import { AdminButton, AdminCard, AdminField, AdminInput, AdminNotice } from "@src/components/admin/AdminUI";
 import LoginIntro from "@src/components/branding/LoginIntro";
 import gymLogo from "@src/assets/logo.jpg";
-
 export default function AdminLogin() {
   const navigate = useNavigate();
   const [email, setEmail] = useState("");
@@ -16,38 +14,22 @@ export default function AdminLogin() {
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [loginSucceeded, setLoginSucceeded] = useState(false);
-  const finishLogin = useCallback(() => navigate(usePhpApi ? "/admin/members" : "/admin", { replace: true }), [navigate]);
-
+  const finishLogin = useCallback(() => navigate("/admin/members", { replace: true }), [navigate]);
   const onSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (submitting) return;
-
     setError("");
     setSubmitting(true);
     try {
-      if (usePhpApi) {
-        await phpSignIn(email.trim(), password);
-      } else {
-        const { error: authError } = await supabase.auth.signInWithPassword({ email: email.trim(), password });
-        if (authError) {
-          setError(authError.message === "Invalid login credentials" ? "Incorrect email or password." : authError.message);
-          return;
-        }
-      }
+      await phpSignIn(email.trim(), password);
       setLoginSucceeded(true);
     } catch (failure) {
-      if (usePhpApi) {
-        setError(failure instanceof PhpApiError ? failure.message : "Could not reach the gym API. Please try again.");
-      } else {
-        setError("The local Gym database is not running. Close this browser tab, double-click OPEN GYM APP, and try again.");
-      }
+      setError(failure instanceof PhpApiError ? failure.message : "Could not reach the gym API. Please try again.");
     } finally {
       setSubmitting(false);
     }
   };
-
   if (loginSucceeded) return <LoginIntro onComplete={finishLogin} />;
-
   return (
     <div className="min-h-screen bg-[radial-gradient(circle_at_30%_35%,rgba(245,158,11,0.09),transparent_30rem),#070a0f] px-4 py-8 text-slate-100">
       <div className="mx-auto flex min-h-[calc(100vh-4rem)] w-full max-w-5xl items-center justify-center">
@@ -62,12 +44,8 @@ export default function AdminLogin() {
               <ShieldCheck className="h-4 w-4" />
               Secure gym administration
             </div>
-            <h1 className="mt-4 text-2xl font-black leading-tight text-white sm:text-3xl">
-              A&A Health Club
-            </h1>
-            <p className="mt-2 max-w-md text-sm leading-6 text-slate-400">
-              Members, attendance, billing and inventory in one protected workspace.
-            </p>
+            <h1 className="mt-4 text-2xl font-black leading-tight text-white sm:text-3xl">A&A Health Club</h1>
+            <p className="mt-2 max-w-md text-sm leading-6 text-slate-400">Members, attendance, billing and inventory in one protected workspace.</p>
           </section>
 
           <AdminCard className="flex flex-col justify-center rounded-none border-0 bg-transparent p-6 shadow-none sm:p-9 lg:p-10">

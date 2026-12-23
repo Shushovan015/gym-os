@@ -2,17 +2,10 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, expect, it, vi } from "vitest";
 import { LegacyImportPage } from "../features/legacy-import/ui/LegacyImportPage";
-
-vi.hoisted(() => vi.stubEnv("VITE_GYM_BACKEND", "php"));
-vi.mock("@src/Client/supabase", () => ({
-  supabase: new Proxy({}, { get: () => { throw new Error("Unexpected legacy Supabase access"); } }),
-}));
-
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
 });
-
 it("previews and imports a legacy SQL file through PHP and shows records held for review", async () => {
   const sql = [
     "INSERT INTO `register` (`id`,`datebs`,`datead`,`name`,`sex`,`age`,`dob`,`nationality`,`occupation`,`telephone`,`mobile`,`email`,`caddress`,`taddress`) VALUES (42,NULL,'2021-08-25','Fixture Member',NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL);",
@@ -26,16 +19,40 @@ it("previews and imports a legacy SQL file through PHP and shows records held fo
       expect(new Headers(options?.headers).get("X-CSRF-Token")).toBe("fixture-token");
       expect(String(options?.body)).not.toContain("ignored-fixture");
       const data = JSON.parse(String(options?.body));
-      expect(data.members[0]).toMatchObject({ source: { id: 42 }, profile: { full_name: "Fixture Member" } });
-      expect(data.bills[0]).toMatchObject({ source: { bill_id: 8, register_id: 42 }, date: "2021-08-25" });
-      return Response.json({ members: 1, invoices: 0, payments: 0, evidence: 2, skipped: 0,
-        review: [{ entity: "bill", id: 8, reason: "The original bill amounts need reconciliation." }] });
+      expect(data.members[0]).toMatchObject({
+        source: { id: 42 },
+        profile: { full_name: "Fixture Member" },
+      });
+      expect(data.bills[0]).toMatchObject({
+        source: { bill_id: 8, register_id: 42 },
+        date: "2021-08-25",
+      });
+      return Response.json({
+        members: 1,
+        invoices: 0,
+        payments: 0,
+        evidence: 2,
+        skipped: 0,
+        review: [
+          {
+            entity: "bill",
+            id: 8,
+            reason: "The original bill amounts need reconciliation.",
+          },
+        ],
+      });
     }
     throw new Error(`Unexpected request: ${path}`);
   });
   vi.stubGlobal("fetch", request);
-  render(<MemoryRouter><LegacyImportPage /></MemoryRouter>);
-  fireEvent.change(screen.getByLabelText(/Click to select/), { target: { files: [new File([sql], "fixture.sql")] } });
+  render(
+    <MemoryRouter>
+      <LegacyImportPage />
+    </MemoryRouter>,
+  );
+  fireEvent.change(screen.getByLabelText(/Click to select/), {
+    target: { files: [new File([sql], "fixture.sql")] },
+  });
   await waitFor(() => {
     if (!screen.queryByRole("heading", { name: "Import Preview" })) {
       fireEvent.click(screen.getByRole("button", { name: "Preview Import" }));

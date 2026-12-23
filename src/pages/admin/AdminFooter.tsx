@@ -1,9 +1,7 @@
 import { useEffect, useState } from "react";
 import type { SyntheticEvent } from "react";
-import { supabase } from "@src/Client/supabase";
-import { phpPost, usePhpApi } from "@src/Client/phpApi";
+import { phpPost } from "@src/Client/phpApi";
 import { fetchFooter } from "@src/redux/services/footer";
-
 type FormState = {
   brand_name: string;
   location: string;
@@ -18,7 +16,6 @@ type FormState = {
   copyright_text: string;
   bottom_tags: string;
 };
-
 const emptyForm: FormState = {
   brand_name: "",
   location: "",
@@ -33,12 +30,10 @@ const emptyForm: FormState = {
   copyright_text: "",
   bottom_tags: "",
 };
-
 export default function AdminFooter() {
   const [form, setForm] = useState<FormState>(emptyForm);
   const [saving, setSaving] = useState(false);
   const [msg, setMsg] = useState("");
-
   const load = async () => {
     const data = await fetchFooter<Partial<FormState>>();
     if (data) {
@@ -58,24 +53,15 @@ export default function AdminFooter() {
       });
     }
   };
-
   useEffect(() => {
     void load().catch((issue: Error) => setMsg(issue.message));
   }, []);
-
   const submit = async (e: SyntheticEvent<HTMLFormElement>) => {
     e.preventDefault();
     setSaving(true);
     setMsg("");
-
-    const payload = { id: 1, ...form };
-
     try {
-      if (usePhpApi) await phpPost("/studio/footer/save", { content: form });
-      else {
-        const { error } = await supabase.from("footer_content").upsert(payload, { onConflict: "id" });
-        if (error) throw new Error(error.message);
-      }
+      await phpPost("/studio/footer/save", { content: form });
       await load();
       setMsg("Footer content saved.");
     } catch (issue) {
@@ -84,23 +70,82 @@ export default function AdminFooter() {
       setSaving(false);
     }
   };
-
   return (
     <form onSubmit={submit} className="rounded-2xl bg-black/35 p-6 space-y-3 max-w-3xl">
       <h2 className="text-xl font-black text-white">Footer Content</h2>
 
-      <input className="w-full rounded-xl bg-white/10 px-4 py-3 text-white" placeholder="Brand name" value={form.brand_name} onChange={(e) => setForm({ ...form, brand_name: e.target.value })} />
-      <input className="w-full rounded-xl bg-white/10 px-4 py-3 text-white" placeholder="Location" value={form.location} onChange={(e) => setForm({ ...form, location: e.target.value })} />
-      <input className="w-full rounded-xl bg-white/10 px-4 py-3 text-white" placeholder="Top banner title" value={form.banner_title} onChange={(e) => setForm({ ...form, banner_title: e.target.value })} />
-      <input className="w-full rounded-xl bg-white/10 px-4 py-3 text-white" placeholder="Top banner subtitle" value={form.banner_subtitle} onChange={(e) => setForm({ ...form, banner_subtitle: e.target.value })} />
-      <input className="w-full rounded-xl bg-white/10 px-4 py-3 text-white" placeholder="CTA text" value={form.cta_text} onChange={(e) => setForm({ ...form, cta_text: e.target.value })} />
-      <input className="w-full rounded-xl bg-white/10 px-4 py-3 text-white" placeholder="CTA link (e.g. /contact)" value={form.cta_link} onChange={(e) => setForm({ ...form, cta_link: e.target.value })} />
-      <textarea className="w-full rounded-xl bg-white/10 px-4 py-3 text-white" placeholder="About text" value={form.about_text} onChange={(e) => setForm({ ...form, about_text: e.target.value })} />
-      <input className="w-full rounded-xl bg-white/10 px-4 py-3 text-white" placeholder="Hours text" value={form.hours_text} onChange={(e) => setForm({ ...form, hours_text: e.target.value })} />
-      <input className="w-full rounded-xl bg-white/10 px-4 py-3 text-white" placeholder="Phone" value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} />
-      <input className="w-full rounded-xl bg-white/10 px-4 py-3 text-white" placeholder="Email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} />
-      <input className="w-full rounded-xl bg-white/10 px-4 py-3 text-white" placeholder="Copyright text" value={form.copyright_text} onChange={(e) => setForm({ ...form, copyright_text: e.target.value })} />
-      <input className="w-full rounded-xl bg-white/10 px-4 py-3 text-white" placeholder="Bottom tags (e.g. Strength | Conditioning | Coaching)" value={form.bottom_tags} onChange={(e) => setForm({ ...form, bottom_tags: e.target.value })} />
+      <input
+        className="w-full rounded-xl bg-white/10 px-4 py-3 text-white"
+        placeholder="Brand name"
+        value={form.brand_name}
+        onChange={(e) => setForm({ ...form, brand_name: e.target.value })}
+      />
+      <input
+        className="w-full rounded-xl bg-white/10 px-4 py-3 text-white"
+        placeholder="Location"
+        value={form.location}
+        onChange={(e) => setForm({ ...form, location: e.target.value })}
+      />
+      <input
+        className="w-full rounded-xl bg-white/10 px-4 py-3 text-white"
+        placeholder="Top banner title"
+        value={form.banner_title}
+        onChange={(e) => setForm({ ...form, banner_title: e.target.value })}
+      />
+      <input
+        className="w-full rounded-xl bg-white/10 px-4 py-3 text-white"
+        placeholder="Top banner subtitle"
+        value={form.banner_subtitle}
+        onChange={(e) => setForm({ ...form, banner_subtitle: e.target.value })}
+      />
+      <input
+        className="w-full rounded-xl bg-white/10 px-4 py-3 text-white"
+        placeholder="CTA text"
+        value={form.cta_text}
+        onChange={(e) => setForm({ ...form, cta_text: e.target.value })}
+      />
+      <input
+        className="w-full rounded-xl bg-white/10 px-4 py-3 text-white"
+        placeholder="CTA link (e.g. /contact)"
+        value={form.cta_link}
+        onChange={(e) => setForm({ ...form, cta_link: e.target.value })}
+      />
+      <textarea
+        className="w-full rounded-xl bg-white/10 px-4 py-3 text-white"
+        placeholder="About text"
+        value={form.about_text}
+        onChange={(e) => setForm({ ...form, about_text: e.target.value })}
+      />
+      <input
+        className="w-full rounded-xl bg-white/10 px-4 py-3 text-white"
+        placeholder="Hours text"
+        value={form.hours_text}
+        onChange={(e) => setForm({ ...form, hours_text: e.target.value })}
+      />
+      <input
+        className="w-full rounded-xl bg-white/10 px-4 py-3 text-white"
+        placeholder="Phone"
+        value={form.phone}
+        onChange={(e) => setForm({ ...form, phone: e.target.value })}
+      />
+      <input
+        className="w-full rounded-xl bg-white/10 px-4 py-3 text-white"
+        placeholder="Email"
+        value={form.email}
+        onChange={(e) => setForm({ ...form, email: e.target.value })}
+      />
+      <input
+        className="w-full rounded-xl bg-white/10 px-4 py-3 text-white"
+        placeholder="Copyright text"
+        value={form.copyright_text}
+        onChange={(e) => setForm({ ...form, copyright_text: e.target.value })}
+      />
+      <input
+        className="w-full rounded-xl bg-white/10 px-4 py-3 text-white"
+        placeholder="Bottom tags (e.g. Strength | Conditioning | Coaching)"
+        value={form.bottom_tags}
+        onChange={(e) => setForm({ ...form, bottom_tags: e.target.value })}
+      />
 
       {msg && <p className="text-sm text-zinc-300">{msg}</p>}
 

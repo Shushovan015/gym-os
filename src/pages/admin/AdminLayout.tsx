@@ -20,25 +20,21 @@ import {
   Database,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
-import { supabase } from "@src/Client/supabase";
-import { phpSession, phpSignOut, usePhpApi } from "@src/Client/phpApi";
+import { phpSession, phpSignOut } from "@src/Client/phpApi";
 import { AdminButton } from "@src/components/admin/AdminUI";
 import { cx } from "./adminUtils";
 import DeveloperCredit from "@src/components/branding/DeveloperCredit";
 import LoginIntro from "@src/components/branding/LoginIntro";
-
 type AdminNavItem = {
   label: string;
   to: string;
   end?: boolean;
   icon: LucideIcon;
 };
-
 type AdminNavSection = {
   label: string;
   items: AdminNavItem[];
 };
-
 const navSections: AdminNavSection[] = [
   {
     label: "Daily work",
@@ -55,28 +51,15 @@ const navSections: AdminNavSection[] = [
   },
   {
     label: "Data management",
-    items: [
-      { label: "Legacy Import", to: "/admin/legacy-import", icon: Database },
-    ],
+    items: [{ label: "Legacy Import", to: "/admin/legacy-import", icon: Database }],
   },
 ];
-
-function AdminNav({
-  collapsed,
-  onNavigate,
-}: {
-  collapsed: boolean;
-  onNavigate?: () => void;
-}) {
+function AdminNav({ collapsed, onNavigate }: { collapsed: boolean; onNavigate?: () => void }) {
   return (
     <nav className="space-y-6" aria-label="Admin navigation">
       {navSections.map((section) => (
         <div key={section.label}>
-          {!collapsed ? (
-            <div className="mb-2 px-2 text-[11px] font-bold uppercase tracking-[0.16em] text-slate-500">
-              {section.label}
-            </div>
-          ) : null}
+          {!collapsed ? <div className="mb-2 px-2 text-[11px] font-bold uppercase tracking-[0.16em] text-slate-500">{section.label}</div> : null}
           <div className="space-y-1">
             {section.items.map((item) => {
               const Icon = item.icon;
@@ -93,7 +76,7 @@ function AdminNav({
                       collapsed && "justify-center px-2",
                       isActive
                         ? "border-amber-400/40 bg-amber-400/12 text-white"
-                        : "border-transparent text-slate-400 hover:border-slate-800 hover:bg-slate-900 hover:text-white"
+                        : "border-transparent text-slate-400 hover:border-slate-800 hover:bg-slate-900 hover:text-white",
                     )
                   }
                 >
@@ -108,67 +91,56 @@ function AdminNav({
     </nav>
   );
 }
-
 export default function AdminLayout() {
   const navigate = useNavigate();
   const [collapsed, setCollapsed] = useState(() => window.localStorage.getItem("aa-admin-nav-collapsed") === "true");
   const [mobileOpen, setMobileOpen] = useState(false);
-  const [user, setUser] = useState<{ email?: string } | null>(null);
+  const [user, setUser] = useState<{
+    email?: string;
+  } | null>(null);
   const [loggingOut, setLoggingOut] = useState(false);
   const [logoutError, setLogoutError] = useState(false);
-
   useEffect(() => {
     window.localStorage.setItem("aa-admin-nav-collapsed", String(collapsed));
   }, [collapsed]);
-
   useEffect(() => {
-    if (usePhpApi) {
-      let alive = true;
-      phpSession().then(({ user }) => { if (alive) setUser(user); }).catch(() => {});
-      return () => { alive = false; };
-    }
-    const { data } = supabase.auth.onAuthStateChange((_event, session) => {
-      setUser(session?.user ?? null);
-    });
-
-    supabase.auth.getSession().then(({ data: sessionData }) => {
-      setUser(sessionData.session?.user ?? null);
-    });
-
+    let alive = true;
+    phpSession()
+      .then(({ user }) => {
+        if (alive) setUser(user);
+      })
+      .catch(() => {});
     return () => {
-      data.subscription.unsubscribe();
+      alive = false;
     };
   }, []);
-
   useScrollLock(mobileOpen);
-
   const userLabel = useMemo(() => user?.email ?? "Admin user", [user?.email]);
-
   const finishLogout = useCallback(async () => {
     try {
-      if (usePhpApi) await phpSignOut();
-      else {
-        const { error } = await supabase.auth.signOut();
-        if (error) throw error;
-      }
+      await phpSignOut();
       navigate("/admin/login", { replace: true });
     } catch {
       setLoggingOut(false);
       setLogoutError(true);
     }
   }, [navigate]);
-
-  const logout = () => { setLogoutError(false); setLoggingOut(true); };
-
+  const logout = () => {
+    setLogoutError(false);
+    setLoggingOut(true);
+  };
   if (loggingOut) return <LoginIntro statusText="Logging out..." onComplete={finishLogout} />;
-
   return (
     <div className="min-h-screen bg-[#070a0f] text-slate-100 lg:flex lg:items-start">
-      {logoutError && <p role="alert" className="fixed right-4 top-4 z-[100] rounded bg-slate-950 p-3 text-amber-200">Could not sign out. Please try again.</p>}
+      {logoutError && (
+        <p role="alert" className="fixed right-4 top-4 z-[100] rounded bg-slate-950 p-3 text-amber-200">
+          Could not sign out. Please try again.
+        </p>
+      )}
       <aside
         className={cx(
           "sticky top-0 z-[90] hidden h-screen shrink-0 self-start overflow-hidden border-r border-slate-800 bg-slate-950/98 transition-[width] duration-200 lg:block",
-          collapsed ? "w-[76px]" : "w-[276px]"
+          collapsed ? "w-[76px]" : "w-[276px]",
         )}
       >
         <div className="flex h-full flex-col">
@@ -184,13 +156,7 @@ export default function AdminLayout() {
               </div>
             )}
             {!collapsed ? (
-              <AdminButton
-                type="button"
-                variant="ghost"
-                className="h-9 w-9 p-0"
-                onClick={() => setCollapsed(true)}
-                aria-label="Collapse sidebar"
-              >
+              <AdminButton type="button" variant="ghost" className="h-9 w-9 p-0" onClick={() => setCollapsed(true)} aria-label="Collapse sidebar">
                 <PanelLeftClose className="h-4 w-4" />
               </AdminButton>
             ) : null}
@@ -202,13 +168,7 @@ export default function AdminLayout() {
 
           <div className="shrink-0 border-t border-slate-800 bg-slate-950 p-3">
             {collapsed ? (
-              <AdminButton
-                type="button"
-                variant="ghost"
-                className="h-10 w-10 p-0"
-                onClick={() => setCollapsed(false)}
-                aria-label="Expand sidebar"
-              >
+              <AdminButton type="button" variant="ghost" className="h-10 w-10 p-0" onClick={() => setCollapsed(false)} aria-label="Expand sidebar">
                 <PanelLeftOpen className="h-4 w-4" />
               </AdminButton>
             ) : (
@@ -228,7 +188,9 @@ export default function AdminLayout() {
                 </AdminButton>
               </div>
             )}
-            <div className="mt-3"><DeveloperCredit collapsed={collapsed} /></div>
+            <div className="mt-3">
+              <DeveloperCredit collapsed={collapsed} />
+            </div>
           </div>
         </div>
       </aside>
@@ -246,7 +208,10 @@ export default function AdminLayout() {
               </div>
             </div>
             <div className="flex min-w-0 items-center gap-3">
-              <Link to="/studio" className="inline-flex items-center gap-2 rounded-lg border border-slate-700 px-3 py-2 text-sm font-semibold text-sky-200 hover:bg-slate-800">
+              <Link
+                to="/studio"
+                className="inline-flex items-center gap-2 rounded-lg border border-slate-700 px-3 py-2 text-sm font-semibold text-sky-200 hover:bg-slate-800"
+              >
                 <Globe2 className="h-4 w-4 shrink-0" /> Website Studio
               </Link>
               <div className="hidden min-w-0 text-right sm:block">
@@ -284,7 +249,9 @@ export default function AdminLayout() {
                 <LogOut className="h-4 w-4" />
                 Sign out
               </AdminButton>
-              <div className="mt-4"><DeveloperCredit /></div>
+              <div className="mt-4">
+                <DeveloperCredit />
+              </div>
             </div>
           </aside>
         </div>

@@ -1,20 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { supabase } from "@src/Client/supabase";
-import { phpGet, usePhpApi } from "@src/Client/phpApi";
+import { phpGet } from "@src/Client/phpApi";
 import type { PaymentMethod } from "./types";
-
 export function numericBillNumber(value: string): string | null {
   if (!/^\d{1,16}$/.test(value.trim())) return null;
   const number = Number(value.trim());
   return Number.isSafeInteger(number) && number > 0 ? String(number) : null;
 }
-
 export function useNextBillNumber(open: boolean, paymentMethod: PaymentMethod = "cash") {
   const [value, setValue] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const request = useRef(0);
-
   const refresh = useCallback(async () => {
     const current = ++request.current;
     setLoading(true);
@@ -22,14 +18,10 @@ export function useNextBillNumber(open: boolean, paymentMethod: PaymentMethod = 
     setValue("");
     try {
       let raw: unknown;
-      if (usePhpApi) {
-        const result = await phpGet<{ billNumber: string }>(`/billing/next-number?paymentMethod=${paymentMethod}`);
-        raw = result.billNumber;
-      } else {
-        const result = await supabase.rpc("next_bill_number");
-        if (result.error) throw new Error(result.error.message);
-        raw = result.data;
-      }
+      const result = await phpGet<{
+        billNumber: string;
+      }>(`/billing/next-number?paymentMethod=${paymentMethod}`);
+      raw = result.billNumber;
       if (request.current !== current) return;
       const next = numericBillNumber(String(raw));
       if (!next) throw new Error("The next bill number is unavailable.");
@@ -40,12 +32,12 @@ export function useNextBillNumber(open: boolean, paymentMethod: PaymentMethod = 
       if (request.current === current) setLoading(false);
     }
   }, [paymentMethod]);
-
   useEffect(() => {
     if (open) void refresh();
-    return () => { request.current += 1; };
+    return () => {
+      request.current += 1;
+    };
   }, [open, refresh]);
-
   const canonical = numericBillNumber(value);
   return {
     value,

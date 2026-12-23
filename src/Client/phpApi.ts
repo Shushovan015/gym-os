@@ -1,19 +1,18 @@
-export const usePhpApi = import.meta.env.VITE_GYM_BACKEND === "php";
-
 type Session = {
-  user: { id: string; email: string; role: "admin" | "viewer" } | null;
+  user: {
+    id: string;
+    email: string;
+    role: "admin" | "viewer";
+  } | null;
   csrfToken: string;
 };
-
 export class PhpApiError extends Error {
   readonly status: number;
-
   constructor(message: string, status: number) {
     super(message);
     this.status = status;
   }
 }
-
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(`/api${path}`, {
     ...init,
@@ -26,10 +25,8 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   }
   return body as T;
 }
-
 export const phpGet = <T>(path: string) => request<T>(path);
 export const phpSession = () => phpGet<Session>("/auth/session");
-
 export async function phpPost<T>(path: string, body?: object, idempotencyKey?: string): Promise<T> {
   const { csrfToken } = await phpSession();
   const headers = new Headers({ "X-CSRF-Token": csrfToken });
@@ -41,7 +38,6 @@ export async function phpPost<T>(path: string, body?: object, idempotencyKey?: s
     body: body instanceof FormData ? body : body === undefined ? undefined : JSON.stringify(body),
   });
 }
-
 export async function phpSignIn(email: string, password: string) {
   const session = await phpPost<Session>("/auth/login", { email, password });
   if (session.user?.role !== "admin") {
@@ -49,5 +45,4 @@ export async function phpSignIn(email: string, password: string) {
     throw new PhpApiError("Administrator access is required.", 403);
   }
 }
-
 export const phpSignOut = () => phpPost<Session>("/auth/logout");

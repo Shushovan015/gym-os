@@ -5,17 +5,10 @@ import { afterEach, expect, it, vi } from "vitest";
 import { store } from "../redux/store";
 import AdminContact from "../pages/admin/AdminContact";
 import Contact from "../pages/Contact";
-
-vi.hoisted(() => vi.stubEnv("VITE_GYM_BACKEND", "php"));
-vi.mock("@src/Client/supabase", () => ({
-  supabase: new Proxy({}, { get: () => { throw new Error("Unexpected legacy contact access"); } }),
-}));
-
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
 });
-
 it("saves an editor change through PHP and renders it after opening the public page", async () => {
   let content = { hero_title: "Original contact title" };
   const request = vi.fn(async (path: string, options?: RequestInit) => {
@@ -33,18 +26,28 @@ it("saves an editor change through PHP and renders it after opening the public p
     throw new Error(`Unexpected request: ${path}`);
   });
   vi.stubGlobal("fetch", request);
-  vi.stubGlobal("IntersectionObserver", class {
-    observe() {}
-    unobserve() {}
-    disconnect() {}
-  });
+  vi.stubGlobal(
+    "IntersectionObserver",
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  );
   const editor = render(<AdminContact />);
-  fireEvent.change(await screen.findByDisplayValue("Original contact title"), { target: { value: "Updated contact title" } });
+  fireEvent.change(await screen.findByDisplayValue("Original contact title"), {
+    target: { value: "Updated contact title" },
+  });
   fireEvent.click(screen.getByRole("button", { name: "Save Contact Content" }));
   expect(await screen.findByText("Contact content saved.")).toBeInTheDocument();
   editor.unmount();
-
-  render(<MemoryRouter><Provider store={store}><Contact /></Provider></MemoryRouter>);
+  render(
+    <MemoryRouter>
+      <Provider store={store}>
+        <Contact />
+      </Provider>
+    </MemoryRouter>,
+  );
   expect(await screen.findByRole("heading", { name: "Updated contact title" })).toBeInTheDocument();
   expect(request).toHaveBeenCalledWith("/api/public/contact", expect.anything());
 });

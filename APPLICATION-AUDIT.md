@@ -1,5 +1,8 @@
 # A&A Health Club application audit
 
+> Historical document: this audit describes the former Supabase-based stack.
+> The application now runs only on the PHP/MariaDB backend in `backend/`.
+
 ## Architecture and route inventory
 
 The React/Vite SPA uses React Router for public pages and protected workspaces. Public pages read published Supabase content through Redux Saga services. Most staff screens query Supabase directly. Supabase Auth supplies the session, the profile supplies the role, and PostgreSQL policies and RPCs control data access. Storage serves uploaded media. The bill delivery Edge Function sends configured receipts. The Windows loopback service independently checks administrator access for backups and restores.
