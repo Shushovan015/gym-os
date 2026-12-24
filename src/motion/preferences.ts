@@ -28,8 +28,12 @@ export function applyMotionModeClass(mode: MotionMode = getMotionMode()) {
 export function initializeMotionMode() {
   if (typeof window === "undefined") return;
 
-  const params = new URLSearchParams(window.location.search);
-  const queryMode = normalizeMotionMode(params.get("motion"));
+  // HashRouter keeps route query inside the hash (/#/path?motion=off);
+  // also accept a plain ?motion= before the hash for old links.
+  const hashQuery = window.location.hash.split("?")[1] ?? "";
+  const params = new URLSearchParams(hashQuery);
+  const queryMode = normalizeMotionMode(params.get("motion"))
+    ?? normalizeMotionMode(new URLSearchParams(window.location.search).get("motion"));
 
   if (queryMode) {
     window.localStorage.setItem(MOTION_MODE_KEY, queryMode);
