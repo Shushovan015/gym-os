@@ -17,6 +17,13 @@ function php(script, args = []) {
 }
 const fixture = (...args) => php("backend/tests/migration-fixture.php", args);
 const migrate = (mode) => php("backend/bin/migrate.php", [mode]);
+function migrateExpectFailure(mode) {
+  const result = spawnSync("php", [...phpArgs, "backend/bin/migrate.php", mode], {
+    cwd: root, encoding: "utf8", env: process.env,
+  });
+  assert.notEqual(result.status, 0, "migration must fail loudly");
+  return result;
+}
 const state = () => JSON.parse(fixture("state"));
 
 function expectedTracking() {
@@ -112,4 +119,36 @@ test("migrations apply fresh, upgrade from 029, and recover from partial 030 on 
   fixture("drop-sequences");
   migrate("apply");
   assertSeededUpgrade(state());
+
+  // Incomplete replacement table: only a stale cash row survived an
+  // interrupted older run. Retry must heal both rows to the seeded
+  // floors instead of recording success with a missing mobile sequence.
+  fixture("reset");
+  fixture("apply-upto", "29");
+  fixture("seed-029");
+  fixture("incomplete-new");
+  migrate("apply");
+  assertSeededUpgrade(state());
+
+  // Completed swap missing the mobile row (crash after swap, before the
+  // migration was recorded): retry heals it.
+  fixture("reset");
+  fixture("apply-upto", "29");
+  fixture("seed-029");
+  fixture("partial030", "36");
+  fixture("incomplete-sequences");
+  migrate("apply");
+  assertSeededUpgrade(state());
+
+  // A sequence table that cannot be healed must fail loudly and leave
+  // migration 030 unrecorded, never silently reported as recovered.
+  fixture("reset");
+  fixture("apply-upto", "29");
+  fixture("seed-029");
+  fixture("wrong-shape-sequences");
+  migrateExpectFailure("apply");
+  assert.ok(
+    !state().tracking.some((row) => row.version.startsWith("030_")),
+    "030 remains unrecorded after loud failure",
+  );
 });

@@ -75,6 +75,29 @@ switch ($action) {
         $db->exec('DROP TABLE invoice_number_sequences');
         break;
 
+    case 'incomplete-new':
+        // Simulate recovery from an interrupted older run: the old table
+        // is gone and the replacement holds only a stale cash row.
+        $db->exec('DROP TABLE invoice_number_sequences');
+        $db->exec('CREATE TABLE invoice_number_sequences_new (
+            bill_number_type VARCHAR(16) PRIMARY KEY CHECK (bill_number_type IN (\'cash\', \'mobile_banking\')),
+            next_number BIGINT NOT NULL CHECK (next_number BETWEEN 1 AND 9007199254740992)
+        ) ENGINE=InnoDB');
+        $db->exec("INSERT INTO invoice_number_sequences_new VALUES ('cash', 1)");
+        break;
+
+    case 'incomplete-sequences':
+        // Simulate a completed swap whose table is missing the mobile row.
+        $db->exec("DELETE FROM invoice_number_sequences WHERE bill_number_type = 'mobile_banking'");
+        break;
+
+    case 'wrong-shape-sequences':
+        // A sequence table that cannot be healed automatically: retry
+        // must fail loudly and leave migration 030 unrecorded.
+        $db->exec('DROP TABLE invoice_number_sequences');
+        $db->exec('CREATE TABLE invoice_number_sequences (unexpected INT) ENGINE=InnoDB');
+        break;
+
     case 'seed-029':
         $actor = '00000000-0000-4000-8000-000000000001';
         $db->exec('UPDATE admin_settings SET invoice_start_number = 1000 WHERE id = 1');
@@ -129,6 +152,6 @@ switch ($action) {
         break;
 
     default:
-        fwrite(STDERR, "Usage: migration-fixture.php reset|apply-upto N|partial030 N|drop-sequences|seed-029|state\n");
+        fwrite(STDERR, "Usage: migration-fixture.php reset|apply-upto N|partial030 N|drop-sequences|incomplete-new|incomplete-sequences|wrong-shape-sequences|seed-029|state\n");
         exit(2);
 }

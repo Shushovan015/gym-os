@@ -117,6 +117,47 @@ DEALLOCATE PREPARE gym_030_stmt;
 
 DROP TABLE IF EXISTS invoice_number_sequences_old;
 
+-- Heal an incomplete sequence table. This covers recovery paths where
+-- the table now in place came from an interrupted or older run and is
+-- missing a row (for example only the cash row was built before a
+-- crash): the build steps above are skipped once the old shape is gone,
+-- so without this the migration could be recorded as successful with a
+-- missing sequence. Values only ever move up to the same floors used by
+-- the build steps, never down.
+INSERT INTO invoice_number_sequences (bill_number_type, next_number)
+SELECT 'cash', GREATEST(
+    COALESCE((SELECT invoice_start_number FROM admin_settings WHERE id = 1), 1),
+    COALESCE((SELECT MAX(CAST(TRIM(invoice_number) AS UNSIGNED)) FROM invoices
+        WHERE TRIM(invoice_number) REGEXP '^[0-9]{1,16}$'
+        AND CAST(TRIM(invoice_number) AS UNSIGNED) <= 9007199254740991), 0) + 1
+)
+ON DUPLICATE KEY UPDATE next_number = GREATEST(invoice_number_sequences.next_number, VALUES(next_number));
+
+INSERT IGNORE INTO invoice_number_sequences (bill_number_type, next_number)
+SELECT 'mobile_banking', next_number FROM invoice_number_sequences WHERE bill_number_type = 'cash';
+
+UPDATE invoice_number_sequences m
+JOIN invoice_number_sequences c ON c.bill_number_type = 'cash'
+SET m.next_number = GREATEST(m.next_number, c.next_number)
+WHERE m.bill_number_type = 'mobile_banking';
+
+-- Verify before this migration can be recorded: both sequence rows must
+-- exist with sane values and the settings row must be present for the
+-- sync below. If anything is still incomplete, fail loudly (the
+-- prepared statement references a missing table) so the migration is
+-- not recorded and a retry or manual repair is required, instead of
+-- silently reporting success with a broken sequence table.
+SET @gym_030_sql := IF(
+    (SELECT COUNT(*) FROM invoice_number_sequences
+        WHERE bill_number_type IN ('cash', 'mobile_banking')
+        AND next_number BETWEEN 1 AND 9007199254740992) = 2
+    AND (SELECT COUNT(*) FROM admin_settings WHERE id = 1) = 1,
+    'DO 1',
+    'SELECT * FROM gym_030_incomplete_bill_number_sequences');
+PREPARE gym_030_stmt FROM @gym_030_sql;
+EXECUTE gym_030_stmt;
+DEALLOCATE PREPARE gym_030_stmt;
+
 UPDATE admin_settings s
 JOIN invoice_number_sequences c ON c.bill_number_type = 'cash'
 JOIN invoice_number_sequences m ON m.bill_number_type = 'mobile_banking'

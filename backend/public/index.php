@@ -416,7 +416,7 @@ try {
         $fields = match ($path) {
             '/api/auth/login' => ['email', 'password'],
             '/api/auth/mfa' => ['code', 'trustDevice'],
-            '/api/auth/mfa/confirm' => ['code'],
+            '/api/auth/mfa/confirm' => ['code', 'password'],
             '/api/auth/mfa/trusted-devices/revoke' => ['id'],
             '/api/auth/mfa/enrol', '/api/auth/mfa/trusted-devices/revoke-all' => [],
             '/api/auth/mfa/disable' => ['password', 'code'],

@@ -35,6 +35,7 @@ export default function PhpMfaPanel() {
   const [devices, setDevices] = useState<TrustedDevice[]>([]);
   const [enrolment, setEnrolment] = useState<Enrolment | null>(null);
   const [code, setCode] = useState("");
+  const [enrolPassword, setEnrolPassword] = useState("");
   const [recoveryCodes, setRecoveryCodes] = useState<string[]>([]);
   const [disablePassword, setDisablePassword] = useState("");
   const [disableCode, setDisableCode] = useState("");
@@ -76,6 +77,7 @@ export default function PhpMfaPanel() {
     run(async () => {
       setRecoveryCodes([]);
       setCode("");
+      setEnrolPassword("");
       setEnrolment(await phpPost<Enrolment>("/auth/mfa/enrol", {}));
     });
 
@@ -83,9 +85,11 @@ export default function PhpMfaPanel() {
     run(async () => {
       const result = await phpPost<{ enabled: boolean; recoveryCodes: string[] }>("/auth/mfa/confirm", {
         code: code.trim(),
+        password: enrolPassword,
       });
       setEnrolment(null);
       setCode("");
+      setEnrolPassword("");
       setRecoveryCodes(result.recoveryCodes);
       setMessage("Two-factor authentication is on. Save your recovery codes now; they are shown only once.");
       await loadStatus();
@@ -175,8 +179,16 @@ export default function PhpMfaPanel() {
                 </a>
                 .
               </li>
-              <li>Enter the 6-digit code the app shows to finish.</li>
+              <li>Enter the 6-digit code the app shows and your current password to finish.</li>
             </ol>
+            <AdminField label="Current password">
+              <AdminInput
+                type="password"
+                value={enrolPassword}
+                onChange={(event) => setEnrolPassword(event.target.value)}
+                autoComplete="current-password"
+              />
+            </AdminField>
             <AdminField label="Authentication code">
               <AdminInput
                 value={code}
@@ -187,7 +199,7 @@ export default function PhpMfaPanel() {
               />
             </AdminField>
             <div className="flex flex-wrap gap-2">
-              <AdminButton type="button" variant="primary" onClick={confirmEnrolment} disabled={busy || !code.trim()}>
+              <AdminButton type="button" variant="primary" onClick={confirmEnrolment} disabled={busy || !code.trim() || !enrolPassword}>
                 Turn on two-factor authentication
               </AdminButton>
               <AdminButton
@@ -195,6 +207,7 @@ export default function PhpMfaPanel() {
                 onClick={() => {
                   setEnrolment(null);
                   setCode("");
+                  setEnrolPassword("");
                 }}
                 disabled={busy}
               >

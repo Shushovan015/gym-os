@@ -76,7 +76,7 @@ it("settings security tab enrols MFA and shows recovery codes once", async () =>
         });
       }
       if (path === "/api/auth/mfa/confirm") {
-        expect(JSON.parse(String(options?.body))).toEqual({ code: "287082" });
+        expect(JSON.parse(String(options?.body))).toEqual({ code: "287082", password: "correct-password" });
         enabled = true;
         return Response.json({ enabled: true, recoveryCodes: ["ABCD-EFGH-IJKL-MNOP", "QRST-UVWX-YZ23-4567"] });
       }
@@ -97,6 +97,7 @@ it("settings security tab enrols MFA and shows recovery codes once", async () =>
     "href",
     expect.stringContaining("otpauth://totp/"),
   );
+  fireEvent.change(screen.getByLabelText("Current password"), { target: { value: "correct-password" } });
   fireEvent.change(screen.getByLabelText("Authentication code"), { target: { value: "287082" } });
   fireEvent.click(screen.getByRole("button", { name: "Turn on two-factor authentication" }));
 

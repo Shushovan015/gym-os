@@ -113,8 +113,12 @@ test("authentication, members, private photos and attendance on MariaDB", async 
       assert.doesNotMatch(setCookie, /domain=/i);
       const pair = setCookie.split(";")[0];
       if (pair.startsWith("__Host-gym-trusted=")) {
-        assert.match(setCookie, /Max-Age=2592000|expires=/i);
-        trustedCookie = pair.endsWith("=") ? undefined : pair;
+        // PHP clears cookies as "__Host-gym-trusted=deleted; Max-Age=0"
+        // (or an empty value with a past expiry); both mean no cookie.
+        const value = pair.slice(pair.indexOf("=") + 1);
+        const cleared = value === "" || value === "deleted" || /max-age=0(?:;|$)/i.test(setCookie);
+        if (!cleared) assert.match(setCookie, /Max-Age=2592000|expires=/i);
+        trustedCookie = cleared ? undefined : pair;
       } else {
         assert.ok(pair.startsWith("__Host-gym="), pair);
         cookie = pair;
@@ -1059,8 +1063,9 @@ test("authentication, members, private photos and attendance on MariaDB", async 
   const enrolment = await request("auth/mfa/enrol", 200, {});
   assert.match(enrolment.secret, /^[A-Z2-7]{32}$/);
   assert.ok(enrolment.otpauthUrl.startsWith("otpauth://totp/"));
-  await request("auth/mfa/confirm", 401, { code: "000000" === totpCode(enrolment.secret) ? "111111" : "000000" });
-  const confirmed = await request("auth/mfa/confirm", 200, { code: totpCode(enrolment.secret) });
+  await request("auth/mfa/confirm", 401, { code: totpCode(enrolment.secret), password: "wrong-password-value" });
+  await request("auth/mfa/confirm", 401, { code: "000000" === totpCode(enrolment.secret) ? "111111" : "000000", password });
+  const confirmed = await request("auth/mfa/confirm", 200, { code: totpCode(enrolment.secret), password });
   assert.equal(confirmed.recoveryCodes.length, 10);
   assert.deepEqual(await request("auth/mfa/status", 200), { enabled: true, recoveryCodesRemaining: 10 });
   await request("auth/mfa/enrol", 409, {});
@@ -1077,7 +1082,8 @@ test("authentication, members, private photos and attendance on MariaDB", async 
   await request("auth/mfa", 401, { code: "000000" === totpCode(enrolment.secret, 1) ? "111111" : "000000" });
   // The enrolment code itself is replay-protected; the next step's code works.
   await request("auth/mfa", 401, { code: totpCode(enrolment.secret) });
-  assert.equal((await request("auth/mfa", 200, { code: totpCode(enrolment.secret, 1) })).user.id, mfaId);
+  const loginCode = totpCode(enrolment.secret, 1);
+  assert.equal((await request("auth/mfa", 200, { code: loginCode })).user.id, mfaId);
   await request("admin", 200);
   await request("logout", 200, {});
 
@@ -1090,7 +1096,9 @@ test("authentication, members, private photos and attendance on MariaDB", async 
   assert.equal((await request("auth/mfa", 200, { code: confirmed.recoveryCodes[1] })).user.id, mfaId);
   assert.deepEqual(await request("auth/mfa/status", 200), { enabled: true, recoveryCodesRemaining: 8 });
 
-  // Disable requires password plus a current code.
+  // Disable requires password plus a current code. The code consumed at
+  // sign-in cannot be replayed to disable MFA within its validity window.
+  await request("auth/mfa/disable", 401, { password, code: loginCode });
   await request("auth/mfa/disable", 401, { password: "wrong-password-value", code: confirmed.recoveryCodes[2] });
   await request("auth/mfa/disable", 401, { password, code: "000000" === totpCode(enrolment.secret, 1) ? "111111" : "000000" });
   assert.deepEqual(await request("auth/mfa/disable", 200, { password, code: confirmed.recoveryCodes[2] }), { enabled: false });
@@ -1099,7 +1107,7 @@ test("authentication, members, private photos and attendance on MariaDB", async 
 
   // Code attempts are throttled; CLI mfa-reset recovers a locked-out admin.
   const reEnrolment = await request("auth/mfa/enrol", 200, {});
-  await request("auth/mfa/confirm", 200, { code: totpCode(reEnrolment.secret) });
+  await request("auth/mfa/confirm", 200, { code: totpCode(reEnrolment.secret), password });
   await request("logout", 200, {});
   await request("login", 200, { email: mfaAdmin, password });
   const wrongCode = "000000" === totpCode(reEnrolment.secret, 1) ? "111111" : "000000";
@@ -1130,7 +1138,7 @@ test("authentication, members, private photos and attendance on MariaDB", async 
   clearLoginLimits();
   assert.equal((await request("login", 200, { email: mfaAdmin, password })).user.id, mfaId);
   const trustEnrolment = await request("auth/mfa/enrol", 200, {});
-  const trustConfirmed = await request("auth/mfa/confirm", 200, { code: totpCode(trustEnrolment.secret) });
+  const trustConfirmed = await request("auth/mfa/confirm", 200, { code: totpCode(trustEnrolment.secret), password });
   assert.deepEqual(await request("auth/mfa/trusted-devices", 200), { devices: [] });
   await request("logout", 200, {});
   await request("login", 200, { email: mfaAdmin, password });
@@ -1203,7 +1211,7 @@ test("authentication, members, private photos and attendance on MariaDB", async 
   await request("logout", 200, {});
   assert.equal((await request("login", 200, { email: mfaAdmin, password })).user.id, mfaId);
   const finalEnrolment = await request("auth/mfa/enrol", 200, {});
-  const finalConfirmed = await request("auth/mfa/confirm", 200, { code: totpCode(finalEnrolment.secret) });
+  const finalConfirmed = await request("auth/mfa/confirm", 200, { code: totpCode(finalEnrolment.secret), password });
   await request("logout", 200, {});
   trustedCookie = beforeDisable;
   assert.equal((await request("login", 200, { email: mfaAdmin, password })).mfaRequired, true);
@@ -1222,7 +1230,7 @@ test("authentication, members, private photos and attendance on MariaDB", async 
   php("backend/bin/account.php", ["mfa-reset", mfaId], "");
   assert.equal((await request("login", 200, { email: mfaAdmin, password })).user.id, mfaId);
   const resetEnrolment = await request("auth/mfa/enrol", 200, {});
-  await request("auth/mfa/confirm", 200, { code: totpCode(resetEnrolment.secret) });
+  await request("auth/mfa/confirm", 200, { code: totpCode(resetEnrolment.secret), password });
   assert.deepEqual(await request("auth/mfa/trusted-devices", 200), { devices: [] });
   await request("logout", 200, {});
   trustedCookie = beforeReset;

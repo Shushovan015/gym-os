@@ -161,12 +161,15 @@ final class Auth
         $counter = is_string($account['totp_secret']) ? Totp::verify($account['totp_secret'], $code) : null;
         $accepted = false;
         if ($counter !== null) {
-            // Reject replay of a code from an already-used time step.
-            if ($account['totp_last_counter'] === null || $counter > (int) $account['totp_last_counter']) {
-                $this->db->prepare('UPDATE admin_accounts SET totp_last_counter = ? WHERE id = ?')
-                    ->execute([$counter, $accountId]);
-                $accepted = true;
-            }
+            // Reject replay of a code from an already-used time step. The
+            // conditional update makes consumption atomic, so concurrent
+            // requests cannot both accept the same code.
+            $consume = $this->db->prepare(
+                'UPDATE admin_accounts SET totp_last_counter = ?
+                 WHERE id = ? AND (totp_last_counter IS NULL OR totp_last_counter < ?)'
+            );
+            $consume->execute([$counter, $accountId, $counter]);
+            $accepted = $consume->rowCount() === 1;
         } elseif ($this->consumeRecoveryCode($accountId, $code)) {
             $accepted = true;
         }
@@ -228,16 +231,27 @@ final class Auth
         ]];
     }
 
-    /** Confirm enrolment with a code from the app; returns recovery codes once. */
+    /** Confirm enrolment with password re-authentication plus a code from the app; returns recovery codes once. */
     public function confirmMfaEnrolment(string $accountId, array $input): array
     {
+        if (!$this->consumeLimits(['mfa-enrol-confirm:' . $accountId => 10])) {
+            return [429, ['error' => 'Try again later.']];
+        }
         $statement = $this->db->prepare(
-            'SELECT totp_enabled, totp_pending_secret FROM admin_accounts WHERE id = ? AND enabled = 1'
+            'SELECT password_hash, totp_enabled, totp_pending_secret FROM admin_accounts WHERE id = ? AND enabled = 1'
         );
         $statement->execute([$accountId]);
         $account = $statement->fetch(PDO::FETCH_ASSOC);
         if (!$account || (int) $account['totp_enabled'] === 1 || !is_string($account['totp_pending_secret'])) {
             return [409, ['error' => 'Start two-factor enrolment again.']];
+        }
+        // Step-up: a hijacked session alone must not be able to enrol an
+        // attacker's authenticator; the account password is required again.
+        $password = $input['password'] ?? null;
+        if (!is_string($password) || strlen($password) > 72 || str_contains($password, "\0")
+            || !password_verify($password, $account['password_hash'])) {
+            audit($this->db, 'auth.mfa.failure', $accountId);
+            return [401, ['error' => 'Password did not match.']];
         }
         $counter = Totp::verify($account['totp_pending_secret'], $input['code'] ?? null);
         if ($counter === null) {
@@ -280,7 +294,7 @@ final class Auth
             return [429, ['error' => 'Try again later.']];
         }
         $statement = $this->db->prepare(
-            'SELECT password_hash, totp_secret, totp_enabled FROM admin_accounts WHERE id = ? AND enabled = 1'
+            'SELECT password_hash, totp_secret, totp_enabled, totp_last_counter FROM admin_accounts WHERE id = ? AND enabled = 1'
         );
         $statement->execute([$accountId]);
         $account = $statement->fetch(PDO::FETCH_ASSOC);
@@ -288,8 +302,12 @@ final class Auth
         $code = $input['code'] ?? null;
         $passwordOk = $account && is_string($password) && strlen($password) <= 72
             && password_verify($password, $account['password_hash']);
-        $codeOk = $account && (int) $account['totp_enabled'] === 1 && is_string($account['totp_secret'])
-            && Totp::verify($account['totp_secret'], $code) !== null;
+        $counter = $account && (int) $account['totp_enabled'] === 1 && is_string($account['totp_secret'])
+            ? Totp::verify($account['totp_secret'], $code) : null;
+        // Same replay rule as login: a code already consumed (for example
+        // at sign-in) cannot be reused here within its validity window.
+        $codeOk = $counter !== null
+            && ($account['totp_last_counter'] === null || $counter > (int) $account['totp_last_counter']);
         if (!$passwordOk || (!$codeOk && !$this->recoveryCodeMatches($accountId, $code))) {
             audit($this->db, 'auth.mfa.failure', $accountId);
             return [401, ['error' => 'Password or code did not match.']];
