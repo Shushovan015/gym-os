@@ -23,7 +23,7 @@ final class MonthlyReports
             if (!$settings) throw new RuntimeException('Report settings are missing.');
             $currency = $settings['currency_code'];
             // Collections follow the payment date. Sales follow the invoice date.
-            $invoices = $this->rows("SELECT i.id, i.member_ref, i.billing_date, i.invoice_status, i.total_minor, i.balance_minor
+            $invoices = $this->rows("SELECT i.id, i.invoice_number, i.bill_number_type, i.member_ref, i.customer_name, i.billing_date, i.invoice_status, i.total_minor, i.balance_minor
                 FROM invoices i WHERE i.invoice_status = 'issued' AND i.currency_code = ?
                 AND (i.billing_date BETWEEN ? AND ? OR EXISTS(SELECT 1 FROM invoice_payments p
                     WHERE p.invoice_id = i.id AND p.payment_date BETWEEN ? AND ?)) ORDER BY i.billing_date, i.id",

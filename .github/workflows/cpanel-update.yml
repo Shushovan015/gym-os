@@ -4,6 +4,9 @@ on:
   push:
     branches:
       - migration/php-mariadb
+  pull_request:
+    branches:
+      - migration/php-mariadb
   workflow_dispatch:
     inputs:
       upload_staging:
@@ -54,7 +57,7 @@ jobs:
 
       - run: npm test
 
-      - run: node --test backend/tests/security-boundary.test.mjs
+      - run: node --test backend/tests/security-boundary.test.mjs backend/tests/totp.test.mjs backend/tests/migration-splitter.test.mjs
 
       - run: php backend/tests/staging-deployment.php
 
@@ -70,15 +73,85 @@ jobs:
 
       - run: npm run package:update
 
+      - name: Validate deployment package
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd releases
+          archives=(*-cpanel.zip)
+          [[ "${#archives[@]}" == 1 ]]
+          sha256sum --strict -c "${archives[0]}.sha256"
+          unzip -t "${archives[0]}" >/dev/null
+          # No config, secrets, or VCS files may ship in the package.
+          if unzip -Z1 "${archives[0]}" | grep -E '(^|/)(\.env|\.git)(/|$)|(^|/)config\.php$'; then
+            echo 'Forbidden file in deployment package' >&2
+            exit 1
+          fi
+
       - uses: actions/upload-artifact@v4
         with:
           name: cpanel-update-${{ github.sha }}
           path: releases/*-cpanel.zip*
           if-no-files-found: error
 
+  integration:
+    runs-on: ubuntu-24.04
+    services:
+      mariadb:
+        image: public.ecr.aws/docker/library/mariadb:10.11
+        env:
+          MARIADB_ROOT_PASSWORD: ci_root_pw
+          MARIADB_DATABASE: gym_migration_test
+          MARIADB_USER: gym_test
+          MARIADB_PASSWORD: gym_test_pw
+        ports:
+          - 3307:3306
+        options: >-
+          --health-cmd="healthcheck.sh --connect --innodb_initialized"
+          --health-interval=5s
+          --health-timeout=3s
+          --health-retries=20
+    env:
+      GYM_DB_DSN: 'mysql:host=127.0.0.1;port=3307;dbname=gym_migration_test;charset=utf8mb4'
+      GYM_DB_USER: gym_test
+      GYM_DB_PASSWORD: gym_test_pw
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - run: sudo apt-get update && sudo apt-get install -y php-cli php-mysql php-gd php-zip composer mariadb-client
+
+      - run: composer install --working-dir=backend --no-dev --prefer-dist --optimize-autoloader --no-interaction
+
+      # Suites share one disposable database and assume a fresh schema,
+      # so reset it between suites and never run them in parallel.
+      - name: Migration integration tests
+        run: node --test backend/tests/migrations.integration.mjs
+
+      - name: Reset test database
+        run: mysql -h127.0.0.1 -P3307 -uroot -pci_root_pw -e 'DROP DATABASE gym_migration_test; CREATE DATABASE gym_migration_test;'
+
+      - name: Auth and MFA integration tests
+        run: node --test backend/tests/auth.integration.mjs
+
+      - name: Reset test database
+        run: mysql -h127.0.0.1 -P3307 -uroot -pci_root_pw -e 'DROP DATABASE gym_migration_test; CREATE DATABASE gym_migration_test;'
+
+      - name: Billing integration tests
+        run: node --test backend/tests/billing.integration.mjs
+
   staging-inbox:
     if: github.ref == 'refs/heads/migration/php-mariadb' && ((github.event_name == 'push' && vars.STAGING_DEPLOY_ENABLED == 'true') || (github.event_name == 'workflow_dispatch' && (inputs.upload_staging || inputs.activate_staging || inputs.resume_from != 'full')))
-    needs: build
+    needs: [build, integration]
+    concurrency:
+      group: staging-deployment
+      cancel-in-progress: false
     environment: cpanel-staging
     runs-on: ubuntu-24.04
     steps:

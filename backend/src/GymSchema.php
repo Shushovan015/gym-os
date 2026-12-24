@@ -4,7 +4,7 @@ declare(strict_types=1);
 final class GymSchema
 {
     public const TABLES = [
-        'schema_migrations', 'admin_accounts', 'login_limits', 'audit_events',
+        'schema_migrations', 'admin_accounts', 'admin_recovery_codes', 'admin_trusted_devices', 'login_limits', 'audit_events',
         'members', 'member_status_history', 'attendance_holidays', 'attendance_holiday_templates',
         'attendance_records', 'admin_settings', 'member_write_lock', 'invoices', 'invoice_payments', 'membership_fees',
         'invoice_items', 'invoice_number_sequences', 'membership_payment_allocations', 'membership_payment_requests', 'payment_audit_events',

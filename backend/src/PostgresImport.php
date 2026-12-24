@@ -107,7 +107,7 @@ final class PostgresImport
                                 ['options' => ['min_range' => 0, 'max_range' => 9007199254740990]]);
                             $year = filter_var($row['sequence_year'] ?? null, FILTER_VALIDATE_INT);
                             if ($last === false || $year === false) throw new DomainException('Invalid annual sequence.');
-                            $this->db->prepare('UPDATE invoice_number_sequences SET next_number = GREATEST(next_number, ?) WHERE id = 1')
+                            $this->db->prepare('UPDATE invoice_number_sequences SET next_number = GREATEST(next_number, ?)')
                                 ->execute([$last + 1]);
                             foreach (array_diff(array_keys($row), ['last_number']) as $field) {
                                 $fieldReview[$table][$field] = ($fieldReview[$table][$field] ?? 0) + 1;
@@ -143,7 +143,7 @@ final class PostgresImport
                 (SELECT invoice_start_number FROM admin_settings WHERE id = 1),
                 COALESCE((SELECT MAX(CAST(TRIM(invoice_number) AS UNSIGNED)) FROM invoices
                     WHERE TRIM(invoice_number) REGEXP '^[0-9]{1,16}$'
-                    AND CAST(TRIM(invoice_number) AS UNSIGNED) <= 9007199254740991), 0) + 1) WHERE id = 1");
+                    AND CAST(TRIM(invoice_number) AS UNSIGNED) <= 9007199254740991), 0) + 1)");
             $this->db->prepare('INSERT INTO pg_import_runs (id, source_sha256) VALUES (1, ?)')->execute([$digest]);
             $report = ['applied' => $apply, 'sha256' => $digest, 'imported' => $imported, 'archiveOnly' => $archived,
                 'missingTables' => $missing, 'unmappedFields' => $fieldReview, 'historicalEmail' => $emailReview,

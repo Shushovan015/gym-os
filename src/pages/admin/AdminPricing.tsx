@@ -1,10 +1,7 @@
 import { useEffect, useState } from "react";
 import type { SyntheticEvent } from "react";
-import { supabase } from "@src/Client/supabase";
-import { phpGet, phpPost, usePhpApi } from "@src/Client/phpApi";
-
+import { phpGet, phpPost } from "@src/Client/phpApi";
 type Kind = "plan" | "perk";
-
 type Row = {
   id: number;
   kind: Kind;
@@ -17,7 +14,6 @@ type Row = {
   sort_order: number;
   is_active: boolean;
 };
-
 type FormState = {
   kind: Kind;
   title: string;
@@ -29,13 +25,11 @@ type FormState = {
   sort_order: number;
   is_active: boolean;
 };
-
 type SummaryCard = {
   label: string;
   value: string;
   icon: string;
 };
-
 type PageContent = {
   hero_badge: string;
   hero_title: string;
@@ -59,9 +53,7 @@ type PageContent = {
   bottom_secondary_cta_text: string;
   bottom_secondary_cta_link: string;
 };
-
 const iconOptions = ["Crown", "Sparkles", "ShieldCheck", "Zap", "Dumbbell", "Trophy", "Users"];
-
 const emptyForm: FormState = {
   kind: "plan",
   title: "",
@@ -73,7 +65,6 @@ const emptyForm: FormState = {
   sort_order: 0,
   is_active: true,
 };
-
 const emptyPageContent: PageContent = {
   hero_badge: "Membership Plans",
   hero_title: "Transparent pricing for premium training",
@@ -101,7 +92,6 @@ const emptyPageContent: PageContent = {
   bottom_secondary_cta_text: "Meet trainers",
   bottom_secondary_cta_link: "/trainers",
 };
-
 const normalizeSummaryCards = (value: any): SummaryCard[] => {
   if (!Array.isArray(value)) return emptyPageContent.summary_cards;
   const cleaned = value
@@ -113,11 +103,9 @@ const normalizeSummaryCards = (value: any): SummaryCard[] => {
     .filter((item: SummaryCard) => item.label && item.value);
   return cleaned.length ? cleaned : emptyPageContent.summary_cards;
 };
-
 function Label({ children }: { children: string }) {
   return <label className="text-xs font-semibold text-zinc-300">{children}</label>;
 }
-
 export default function AdminPricing() {
   const [rows, setRows] = useState<Row[]>([]);
   const [form, setForm] = useState<FormState>(emptyForm);
@@ -125,29 +113,15 @@ export default function AdminPricing() {
   const [editingId, setEditingId] = useState<number | null>(null);
   const [saving, setSaving] = useState(false);
   const [msg, setMsg] = useState("");
-
   const [pageContent, setPageContent] = useState<PageContent>(emptyPageContent);
   const [pageSaving, setPageSaving] = useState(false);
   const [pageMsg, setPageMsg] = useState("");
-
   const load = async () => {
-    const { items: itemData, content: pageData } = usePhpApi
-      ? await phpGet<{ items: Row[]; content: Partial<PageContent> | null }>("/studio/pricing")
-      : await Promise.all([
-      supabase
-        .from("pricing_items")
-        .select("*")
-        .order("kind", { ascending: true })
-        .order("sort_order", { ascending: true }),
-      supabase.from("pricing_page_content").select("*").eq("id", 1).maybeSingle(),
-    ]).then(([items, page]) => {
-      const issue = items.error ?? page.error;
-      if (issue) throw new Error(issue.message);
-      return { items: items.data as Row[], content: page.data as Partial<PageContent> | null };
-    });
-
+    const { items: itemData, content: pageData } = await phpGet<{
+      items: Row[];
+      content: Partial<PageContent> | null;
+    }>("/studio/pricing");
     setRows((itemData as Row[]) || []);
-
     if (pageData) {
       setPageContent({
         ...emptyPageContent,
@@ -158,29 +132,24 @@ export default function AdminPricing() {
       setPageContent(emptyPageContent);
     }
   };
-
   useEffect(() => {
     void load().catch((issue: Error) => setPageMsg(issue.message));
   }, []);
-
   const resetForm = () => {
     setForm(emptyForm);
     setFeaturesInput("");
     setEditingId(null);
     setMsg("");
   };
-
   const submit = async (e: SyntheticEvent<HTMLFormElement>) => {
     e.preventDefault();
     setSaving(true);
     setMsg("");
-
     try {
       const features = featuresInput
         .split(",")
         .map((s) => s.trim())
         .filter(Boolean);
-
       const payload = {
         ...form,
         price: form.kind === "perk" ? "" : form.price,
@@ -189,15 +158,11 @@ export default function AdminPricing() {
         is_highlighted: form.kind === "perk" ? false : form.is_highlighted,
         features: form.kind === "perk" ? [] : features,
       };
-
-      if (usePhpApi) {
-        await phpPost("/studio/pricing/save", { action: "item", id: editingId, item: payload });
-      } else {
-        const table = supabase.from("pricing_items");
-        const { error } = editingId ? await table.update(payload).eq("id", editingId) : await table.insert(payload);
-        if (error) throw new Error(error.message);
-      }
-
+      await phpPost("/studio/pricing/save", {
+        action: "item",
+        id: editingId,
+        item: payload,
+      });
       resetForm();
       await load();
       setMsg(editingId ? "Updated successfully." : "Created successfully.");
@@ -207,7 +172,6 @@ export default function AdminPricing() {
       setSaving(false);
     }
   };
-
   const onEdit = (row: Row) => {
     setEditingId(row.id);
     setForm({
@@ -224,16 +188,11 @@ export default function AdminPricing() {
     setFeaturesInput((row.features || []).join(", "));
     setMsg("");
   };
-
   const onDelete = async (id: number) => {
     const ok = window.confirm("Delete this item?");
     if (!ok) return;
     try {
-      if (usePhpApi) await phpPost("/studio/pricing/save", { action: "delete", id });
-      else {
-        const { error } = await supabase.from("pricing_items").delete().eq("id", id);
-        if (error) throw new Error(error.message);
-      }
+      await phpPost("/studio/pricing/save", { action: "delete", id });
       if (editingId === id) resetForm();
       await load();
       setMsg("Pricing item deleted.");
@@ -241,7 +200,6 @@ export default function AdminPricing() {
       setMsg(issue instanceof Error ? issue.message : "Could not delete pricing item.");
     }
   };
-
   const updateSummaryCard = (index: number, key: keyof SummaryCard, value: string) => {
     setPageContent((prev) => {
       const next = [...prev.summary_cards];
@@ -249,26 +207,22 @@ export default function AdminPricing() {
       return { ...prev, summary_cards: next };
     });
   };
-
   const addSummaryCard = () => {
     setPageContent((prev) => ({
       ...prev,
       summary_cards: [...prev.summary_cards, { label: "", value: "", icon: "Crown" }],
     }));
   };
-
   const removeSummaryCard = (index: number) => {
     setPageContent((prev) => ({
       ...prev,
       summary_cards: prev.summary_cards.filter((_, i) => i !== index),
     }));
   };
-
   const savePageContent = async (e: SyntheticEvent<HTMLFormElement>) => {
     e.preventDefault();
     setPageSaving(true);
     setPageMsg("");
-
     const payload = {
       id: 1,
       ...pageContent,
@@ -280,13 +234,11 @@ export default function AdminPricing() {
         }))
         .filter((card) => card.label && card.value),
     };
-
     try {
-      if (usePhpApi) await phpPost("/studio/pricing/save", { action: "content", content: payload });
-      else {
-        const { error } = await supabase.from("pricing_page_content").upsert(payload, { onConflict: "id" });
-        if (error) throw new Error(error.message);
-      }
+      await phpPost("/studio/pricing/save", {
+        action: "content",
+        content: payload,
+      });
       await load();
       setPageMsg("Pricing page content saved.");
     } catch (issue) {
@@ -295,7 +247,6 @@ export default function AdminPricing() {
       setPageSaving(false);
     }
   };
-
   return (
     <div className="space-y-6">
       <form onSubmit={savePageContent} className="rounded-2xl bg-black/35 p-6 space-y-4">
@@ -303,33 +254,81 @@ export default function AdminPricing() {
 
         <div className="pt-1 text-sm font-bold text-white">Hero</div>
         <Label>Hero Badge</Label>
-        <input className="w-full rounded-xl bg-white/10 px-4 py-3 text-white" value={pageContent.hero_badge} onChange={(e) => setPageContent({ ...pageContent, hero_badge: e.target.value })} />
+        <input
+          className="w-full rounded-xl bg-white/10 px-4 py-3 text-white"
+          value={pageContent.hero_badge}
+          onChange={(e) => setPageContent({ ...pageContent, hero_badge: e.target.value })}
+        />
 
         <Label>Hero Title</Label>
-        <input className="w-full rounded-xl bg-white/10 px-4 py-3 text-white" value={pageContent.hero_title} onChange={(e) => setPageContent({ ...pageContent, hero_title: e.target.value })} />
+        <input
+          className="w-full rounded-xl bg-white/10 px-4 py-3 text-white"
+          value={pageContent.hero_title}
+          onChange={(e) => setPageContent({ ...pageContent, hero_title: e.target.value })}
+        />
 
         <Label>Hero Description</Label>
-        <textarea className="w-full rounded-xl bg-white/10 px-4 py-3 text-white" value={pageContent.hero_description} onChange={(e) => setPageContent({ ...pageContent, hero_description: e.target.value })} />
+        <textarea
+          className="w-full rounded-xl bg-white/10 px-4 py-3 text-white"
+          value={pageContent.hero_description}
+          onChange={(e) => setPageContent({ ...pageContent, hero_description: e.target.value })}
+        />
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
           <div className="space-y-1">
             <Label>Primary CTA Text</Label>
-            <input className="w-full rounded-xl bg-white/10 px-4 py-3 text-white" value={pageContent.hero_primary_cta_text} onChange={(e) => setPageContent({ ...pageContent, hero_primary_cta_text: e.target.value })} />
+            <input
+              className="w-full rounded-xl bg-white/10 px-4 py-3 text-white"
+              value={pageContent.hero_primary_cta_text}
+              onChange={(e) =>
+                setPageContent({
+                  ...pageContent,
+                  hero_primary_cta_text: e.target.value,
+                })
+              }
+            />
           </div>
           <div className="space-y-1">
             <Label>Primary CTA Link</Label>
-            <input className="w-full rounded-xl bg-white/10 px-4 py-3 text-white" value={pageContent.hero_primary_cta_link} onChange={(e) => setPageContent({ ...pageContent, hero_primary_cta_link: e.target.value })} />
+            <input
+              className="w-full rounded-xl bg-white/10 px-4 py-3 text-white"
+              value={pageContent.hero_primary_cta_link}
+              onChange={(e) =>
+                setPageContent({
+                  ...pageContent,
+                  hero_primary_cta_link: e.target.value,
+                })
+              }
+            />
           </div>
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
           <div className="space-y-1">
             <Label>Secondary CTA Text</Label>
-            <input className="w-full rounded-xl bg-white/10 px-4 py-3 text-white" value={pageContent.hero_secondary_cta_text} onChange={(e) => setPageContent({ ...pageContent, hero_secondary_cta_text: e.target.value })} />
+            <input
+              className="w-full rounded-xl bg-white/10 px-4 py-3 text-white"
+              value={pageContent.hero_secondary_cta_text}
+              onChange={(e) =>
+                setPageContent({
+                  ...pageContent,
+                  hero_secondary_cta_text: e.target.value,
+                })
+              }
+            />
           </div>
           <div className="space-y-1">
             <Label>Secondary CTA Link</Label>
-            <input className="w-full rounded-xl bg-white/10 px-4 py-3 text-white" value={pageContent.hero_secondary_cta_link} onChange={(e) => setPageContent({ ...pageContent, hero_secondary_cta_link: e.target.value })} />
+            <input
+              className="w-full rounded-xl bg-white/10 px-4 py-3 text-white"
+              value={pageContent.hero_secondary_cta_link}
+              onChange={(e) =>
+                setPageContent({
+                  ...pageContent,
+                  hero_secondary_cta_link: e.target.value,
+                })
+              }
+            />
           </div>
         </div>
 
@@ -345,15 +344,27 @@ export default function AdminPricing() {
               <div key={idx} className="rounded-xl bg-white/5 p-3 grid grid-cols-1 md:grid-cols-3 gap-3">
                 <div className="space-y-1">
                   <Label>Label</Label>
-                  <input className="w-full rounded-lg bg-white/10 px-3 py-2 text-white" value={card.label} onChange={(e) => updateSummaryCard(idx, "label", e.target.value)} />
+                  <input
+                    className="w-full rounded-lg bg-white/10 px-3 py-2 text-white"
+                    value={card.label}
+                    onChange={(e) => updateSummaryCard(idx, "label", e.target.value)}
+                  />
                 </div>
                 <div className="space-y-1">
                   <Label>Value</Label>
-                  <input className="w-full rounded-lg bg-white/10 px-3 py-2 text-white" value={card.value} onChange={(e) => updateSummaryCard(idx, "value", e.target.value)} />
+                  <input
+                    className="w-full rounded-lg bg-white/10 px-3 py-2 text-white"
+                    value={card.value}
+                    onChange={(e) => updateSummaryCard(idx, "value", e.target.value)}
+                  />
                 </div>
                 <div className="space-y-1">
                   <Label>Icon</Label>
-                  <select className="w-full rounded-lg bg-white/10 px-3 py-2 text-white" value={card.icon} onChange={(e) => updateSummaryCard(idx, "icon", e.target.value)}>
+                  <select
+                    className="w-full rounded-lg bg-white/10 px-3 py-2 text-white"
+                    value={card.icon}
+                    onChange={(e) => updateSummaryCard(idx, "icon", e.target.value)}
+                  >
                     {iconOptions.map((opt) => (
                       <option key={opt} value={opt} className="bg-black">
                         {opt}
@@ -371,54 +382,156 @@ export default function AdminPricing() {
 
         <div className="pt-1 text-sm font-bold text-white">Benefits Sidebar</div>
         <Label>Benefits Title</Label>
-        <input className="w-full rounded-xl bg-white/10 px-4 py-3 text-white" value={pageContent.benefits_title} onChange={(e) => setPageContent({ ...pageContent, benefits_title: e.target.value })} />
+        <input
+          className="w-full rounded-xl bg-white/10 px-4 py-3 text-white"
+          value={pageContent.benefits_title}
+          onChange={(e) => setPageContent({ ...pageContent, benefits_title: e.target.value })}
+        />
         <Label>Benefits Description</Label>
-        <textarea className="w-full rounded-xl bg-white/10 px-4 py-3 text-white" value={pageContent.benefits_description} onChange={(e) => setPageContent({ ...pageContent, benefits_description: e.target.value })} />
+        <textarea
+          className="w-full rounded-xl bg-white/10 px-4 py-3 text-white"
+          value={pageContent.benefits_description}
+          onChange={(e) =>
+            setPageContent({
+              ...pageContent,
+              benefits_description: e.target.value,
+            })
+          }
+        />
 
         <Label>Advisor Card Title</Label>
-        <input className="w-full rounded-xl bg-white/10 px-4 py-3 text-white" value={pageContent.advisor_title} onChange={(e) => setPageContent({ ...pageContent, advisor_title: e.target.value })} />
+        <input
+          className="w-full rounded-xl bg-white/10 px-4 py-3 text-white"
+          value={pageContent.advisor_title}
+          onChange={(e) => setPageContent({ ...pageContent, advisor_title: e.target.value })}
+        />
         <Label>Advisor Card Description</Label>
-        <textarea className="w-full rounded-xl bg-white/10 px-4 py-3 text-white" value={pageContent.advisor_description} onChange={(e) => setPageContent({ ...pageContent, advisor_description: e.target.value })} />
+        <textarea
+          className="w-full rounded-xl bg-white/10 px-4 py-3 text-white"
+          value={pageContent.advisor_description}
+          onChange={(e) =>
+            setPageContent({
+              ...pageContent,
+              advisor_description: e.target.value,
+            })
+          }
+        />
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
           <div className="space-y-1">
             <Label>Advisor CTA Text</Label>
-            <input className="w-full rounded-xl bg-white/10 px-4 py-3 text-white" value={pageContent.advisor_cta_text} onChange={(e) => setPageContent({ ...pageContent, advisor_cta_text: e.target.value })} />
+            <input
+              className="w-full rounded-xl bg-white/10 px-4 py-3 text-white"
+              value={pageContent.advisor_cta_text}
+              onChange={(e) =>
+                setPageContent({
+                  ...pageContent,
+                  advisor_cta_text: e.target.value,
+                })
+              }
+            />
           </div>
           <div className="space-y-1">
             <Label>Advisor CTA Link</Label>
-            <input className="w-full rounded-xl bg-white/10 px-4 py-3 text-white" value={pageContent.advisor_cta_link} onChange={(e) => setPageContent({ ...pageContent, advisor_cta_link: e.target.value })} />
+            <input
+              className="w-full rounded-xl bg-white/10 px-4 py-3 text-white"
+              value={pageContent.advisor_cta_link}
+              onChange={(e) =>
+                setPageContent({
+                  ...pageContent,
+                  advisor_cta_link: e.target.value,
+                })
+              }
+            />
           </div>
         </div>
 
         <Label>Popular Badge Text</Label>
-        <input className="w-full rounded-xl bg-white/10 px-4 py-3 text-white" value={pageContent.popular_badge_text} onChange={(e) => setPageContent({ ...pageContent, popular_badge_text: e.target.value })} />
+        <input
+          className="w-full rounded-xl bg-white/10 px-4 py-3 text-white"
+          value={pageContent.popular_badge_text}
+          onChange={(e) =>
+            setPageContent({
+              ...pageContent,
+              popular_badge_text: e.target.value,
+            })
+          }
+        />
 
         <div className="pt-1 text-sm font-bold text-white">Bottom CTA</div>
         <Label>Bottom CTA Title</Label>
-        <input className="w-full rounded-xl bg-white/10 px-4 py-3 text-white" value={pageContent.bottom_cta_title} onChange={(e) => setPageContent({ ...pageContent, bottom_cta_title: e.target.value })} />
+        <input
+          className="w-full rounded-xl bg-white/10 px-4 py-3 text-white"
+          value={pageContent.bottom_cta_title}
+          onChange={(e) => setPageContent({ ...pageContent, bottom_cta_title: e.target.value })}
+        />
         <Label>Bottom CTA Description</Label>
-        <textarea className="w-full rounded-xl bg-white/10 px-4 py-3 text-white" value={pageContent.bottom_cta_description} onChange={(e) => setPageContent({ ...pageContent, bottom_cta_description: e.target.value })} />
+        <textarea
+          className="w-full rounded-xl bg-white/10 px-4 py-3 text-white"
+          value={pageContent.bottom_cta_description}
+          onChange={(e) =>
+            setPageContent({
+              ...pageContent,
+              bottom_cta_description: e.target.value,
+            })
+          }
+        />
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
           <div className="space-y-1">
             <Label>Bottom Primary CTA Text</Label>
-            <input className="w-full rounded-xl bg-white/10 px-4 py-3 text-white" value={pageContent.bottom_primary_cta_text} onChange={(e) => setPageContent({ ...pageContent, bottom_primary_cta_text: e.target.value })} />
+            <input
+              className="w-full rounded-xl bg-white/10 px-4 py-3 text-white"
+              value={pageContent.bottom_primary_cta_text}
+              onChange={(e) =>
+                setPageContent({
+                  ...pageContent,
+                  bottom_primary_cta_text: e.target.value,
+                })
+              }
+            />
           </div>
           <div className="space-y-1">
             <Label>Bottom Primary CTA Link</Label>
-            <input className="w-full rounded-xl bg-white/10 px-4 py-3 text-white" value={pageContent.bottom_primary_cta_link} onChange={(e) => setPageContent({ ...pageContent, bottom_primary_cta_link: e.target.value })} />
+            <input
+              className="w-full rounded-xl bg-white/10 px-4 py-3 text-white"
+              value={pageContent.bottom_primary_cta_link}
+              onChange={(e) =>
+                setPageContent({
+                  ...pageContent,
+                  bottom_primary_cta_link: e.target.value,
+                })
+              }
+            />
           </div>
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
           <div className="space-y-1">
             <Label>Bottom Secondary CTA Text</Label>
-            <input className="w-full rounded-xl bg-white/10 px-4 py-3 text-white" value={pageContent.bottom_secondary_cta_text} onChange={(e) => setPageContent({ ...pageContent, bottom_secondary_cta_text: e.target.value })} />
+            <input
+              className="w-full rounded-xl bg-white/10 px-4 py-3 text-white"
+              value={pageContent.bottom_secondary_cta_text}
+              onChange={(e) =>
+                setPageContent({
+                  ...pageContent,
+                  bottom_secondary_cta_text: e.target.value,
+                })
+              }
+            />
           </div>
           <div className="space-y-1">
             <Label>Bottom Secondary CTA Link</Label>
-            <input className="w-full rounded-xl bg-white/10 px-4 py-3 text-white" value={pageContent.bottom_secondary_cta_link} onChange={(e) => setPageContent({ ...pageContent, bottom_secondary_cta_link: e.target.value })} />
+            <input
+              className="w-full rounded-xl bg-white/10 px-4 py-3 text-white"
+              value={pageContent.bottom_secondary_cta_link}
+              onChange={(e) =>
+                setPageContent({
+                  ...pageContent,
+                  bottom_secondary_cta_link: e.target.value,
+                })
+              }
+            />
           </div>
         </div>
 
@@ -479,11 +592,7 @@ export default function AdminPricing() {
                 onChange={(e) => setFeaturesInput(e.target.value)}
               />
               <label className="flex items-center gap-2 text-zinc-200">
-                <input
-                  type="checkbox"
-                  checked={form.is_highlighted}
-                  onChange={(e) => setForm({ ...form, is_highlighted: e.target.checked })}
-                />
+                <input type="checkbox" checked={form.is_highlighted} onChange={(e) => setForm({ ...form, is_highlighted: e.target.checked })} />
                 Mark as Most Popular
               </label>
             </>
@@ -498,30 +607,18 @@ export default function AdminPricing() {
           />
 
           <label className="flex items-center gap-2 text-zinc-200">
-            <input
-              type="checkbox"
-              checked={form.is_active}
-              onChange={(e) => setForm({ ...form, is_active: e.target.checked })}
-            />
+            <input type="checkbox" checked={form.is_active} onChange={(e) => setForm({ ...form, is_active: e.target.checked })} />
             Active
           </label>
 
           {msg && <p className="text-sm text-zinc-300">{msg}</p>}
 
           <div className="flex gap-2">
-            <button
-              type="submit"
-              disabled={saving}
-              className="rounded-xl bg-white px-5 py-3 font-black text-black disabled:opacity-60"
-            >
+            <button type="submit" disabled={saving} className="rounded-xl bg-white px-5 py-3 font-black text-black disabled:opacity-60">
               {saving ? "Saving..." : editingId ? "Update" : "Create"}
             </button>
             {editingId && (
-              <button
-                type="button"
-                onClick={resetForm}
-                className="rounded-xl bg-white/10 px-5 py-3 font-semibold text-white"
-              >
+              <button type="button" onClick={resetForm} className="rounded-xl bg-white/10 px-5 py-3 font-semibold text-white">
                 Cancel
               </button>
             )}

@@ -1,6 +1,6 @@
-# PHP migration development
+# PHP/MariaDB backend
 
-The PHP API currently implements authentication, attendance, member records and private portraits. The React app still uses Supabase. Use a separate development database for this branch.
+This is the Gym OS backend: a PHP API backed by MariaDB. The React app talks only to this API under `/api`. Use a separate development database for local work.
 
 ## Windows
 
@@ -15,6 +15,8 @@ php backend/bin/migrate.php verify
 Use a separate migration user with DDL privileges. The online PHP user needs only the DML permissions used by the application. The verify command checks migration versions and checksums, InnoDB engines, and the expected foreign keys.
 
 Provision accounts with `php backend/bin/account.php create UUID EMAIL admin`. Reuse existing administrator UUIDs only after verifying the account and its role with a trusted operator. The command reads a password of 15–72 bytes from standard input. On Windows, pass it via a secret prompt and a pipe, keeping it out of shell history and the argument list. Use `php backend/bin/account.php reset UUID` with the same input method to reset a password and revoke existing sessions. Account provisioning and resets are restricted to the CLI.
+
+Administrators can enable TOTP two-factor authentication (authenticator app, RFC 6238) from Settings → Security. Enrolment shows a setup key and an `otpauth://` link for manual entry (no QR library is bundled), requires a confirming code, and then shows ten single-use recovery codes once; only their SHA-256 hashes are stored. Signing in then requires the password plus a 6-digit code or a recovery code, with code attempts throttled per account. At the code step the administrator can tick "Trust this browser for 30 days": the browser receives a random token in a `__Host-` cookie (Secure, HttpOnly, SameSite=Lax) and only its SHA-256 hash is stored in `admin_trusted_devices`. Later sign-ins on that browser need the password only; each trusted sign-in rotates the token and extends trust by 30 days, with the previous token accepted for a 60-second grace window so concurrent tabs do not invalidate each other. Trusted browsers are listed and revocable in Settings → Security, and are all revoked when MFA is disabled or re-enrolled, when the password is reset, and on `mfa-reset`. The TOTP secret itself is stored in `admin_accounts` without application-level encryption (the codebase has no key management), so database read access bypasses MFA: keep remote MariaDB access disabled and backups encrypted. If an administrator loses the authenticator and recovery codes, an operator with server access can run `php backend/bin/account.php mfa-reset UUID` to disable two-factor authentication and revoke sessions; the password is unchanged and the administrator re-enrols after signing in.
 
 The integration suite requires a disposable loopback database named `gym_migration_test`. It creates fixture records. Run `node --test backend/tests/auth.integration.mjs`. For a portable PHP install without an active `php.ini`, set `GYM_PHP_EXTENSION_DIR` to the PHP extension directory so the test runner can load `pdo_mysql`.
 
@@ -80,7 +82,7 @@ Billing only sends issued invoices for a member with a saved email address. Staf
 
 Set `GYM_PRODUCT_MEDIA_DIR` to a writable directory outside the web root and separate from member storage. Enable PHP GD and Fileinfo. Allow `upload_max_filesize=5M` and a larger `post_max_size`. Inventory and the Studio Facilities and Trainers editors accept JPEG, PNG, and WebP, up to 5 MiB and 4096 pixels per side with an eight-megapixel ceiling. PHP decodes and re-encodes files before staging. Images become public when a published product, variant, facility, or trainer profile references them.
 
-Run `php backend/bin/product-media.php cleanup` periodically with CLI PHP environment configuration to remove unreferenced images older than a day. When migrating a Supabase product or variant image, export the object to a local file and run `php backend/bin/product-media.php import product ID OLD_URL LOCAL_FILE` (or use `variant`). The command only replaces the exact existing URL and does not fetch remote URLs. Reconcile references before disabling the old storage.
+Run `php backend/bin/product-media.php cleanup` periodically with CLI PHP environment configuration to remove unreferenced images older than a day. When migrating a product or variant image from the old hosted storage, export the object to a local file and run `php backend/bin/product-media.php import product ID OLD_URL LOCAL_FILE` (or use `variant`). The command only replaces the exact existing URL and does not fetch remote URLs. Reconcile references before disabling the old storage.
 
 ### Encrypted backup and restore
 
@@ -96,6 +98,6 @@ Maintain retention outside the web root and keep at least one recent verified of
 
 For a database rehearsal, run `php backend/bin/reconcile.php snapshot` on a known-good MariaDB source and save its JSON outside the web root. Run `php backend/bin/reconcile.php compare EXPECTED_JSON` against the target. The command reports which groups differ and exits nonzero on a mismatch. The snapshot compares counts, financial totals by currency, date ranges, stock quantities, staff role counts and the invoice sequence. Run `php backend/bin/reconcile.php review` for invoice/payment discrepancies, invalid reversal links and legacy records held for review. These commands read the database without changing records.
 
-### React migration preview
+### React development preview
 
-Set `VITE_GYM_BACKEND=php` and `GYM_PHP_DEV_URL=http://127.0.0.1:8082` in the Vite process environment. Use a disposable database and the test router on loopback. Set `GYM_AUTH_TEST=1` and `GYM_AUTH_TEST_ADDRESS=127.0.0.1` in the PHP process, then run `php -S 127.0.0.1:8082 -t backend/public backend/tests/router.php`. Start Vite and open the login on `localhost`. Use a local Supabase configuration for the remaining public routes. The preview uses PHP for login, session checks, sign-out, Dashboard, Members, Attendance, Billing and Inventory. Other private screens are blocked in this mode while their APIs are being connected. CSV import, fee generation, pricing administration, unreconciled legacy cancellations remain outside the preview.
+Set `GYM_PHP_DEV_URL=http://127.0.0.1:8082` in the Vite process environment so `/api` requests proxy to PHP. Use a disposable database and the test router on loopback. Set `GYM_AUTH_TEST=1` and `GYM_AUTH_TEST_ADDRESS=127.0.0.1` in the PHP process, then run `php -S 127.0.0.1:8082 -t backend/public backend/tests/router.php`. Start Vite and open the login on `localhost`.

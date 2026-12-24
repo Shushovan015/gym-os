@@ -1,1 +1,0 @@
-SELECT * FROM profiles WHERE id = auth.uid();

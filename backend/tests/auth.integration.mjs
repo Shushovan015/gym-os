@@ -1,5 +1,5 @@
 ﻿import assert from "node:assert/strict";
-import { createHash, randomBytes, randomInt, randomUUID } from "node:crypto";
+import { createHash, createHmac, randomBytes, randomInt, randomUUID } from "node:crypto";
 import { spawn, spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync, existsSync } from "node:fs";
 import { createServer } from "node:net";
@@ -91,9 +91,11 @@ test("authentication, members, private photos and attendance on MariaDB", async 
   t.after(() => server.kill());
 
   let cookie;
+  let trustedCookie;
   let csrf;
   async function request(path, expected, body, includeCsrf = true, headers = {}) {
-    if (cookie) headers.Cookie = cookie;
+    const jar = [cookie, trustedCookie].filter(Boolean).join("; ");
+    if (jar) headers.Cookie = jar;
     if (csrf && includeCsrf) headers["X-CSRF-Token"] = csrf;
     if (body !== undefined && !(body instanceof FormData)) headers["Content-Type"] = "application/json";
     const response = await fetch(`http://127.0.0.1:${port}/api/${path.includes("/") || path.includes("?") ? path : "auth/" + path}`, {
@@ -103,13 +105,24 @@ test("authentication, members, private photos and attendance on MariaDB", async 
     });
     assert.equal(response.status, expected);
     assert.equal(response.headers.get("cache-control"), "no-store");
-    const setCookie = response.headers.get("set-cookie");
-    if (setCookie) {
-      for (const attribute of ["__Host-gym=", "Secure", "HttpOnly", "SameSite=Lax", "path=/"]) {
+    const setCookies = response.headers.getSetCookie?.() ?? [response.headers.get("set-cookie")].filter(Boolean);
+    for (const setCookie of setCookies) {
+      for (const attribute of ["Secure", "HttpOnly", "SameSite=Lax", "path=/"]) {
         assert.ok(setCookie.toLowerCase().includes(attribute.toLowerCase()), attribute);
       }
       assert.doesNotMatch(setCookie, /domain=/i);
-      cookie = setCookie.split(";")[0];
+      const pair = setCookie.split(";")[0];
+      if (pair.startsWith("__Host-gym-trusted=")) {
+        // PHP clears cookies as "__Host-gym-trusted=deleted; Max-Age=0"
+        // (or an empty value with a past expiry); both mean no cookie.
+        const value = pair.slice(pair.indexOf("=") + 1);
+        const cleared = value === "" || value === "deleted" || /max-age=0(?:;|$)/i.test(setCookie);
+        if (!cleared) assert.match(setCookie, /Max-Age=2592000|expires=/i);
+        trustedCookie = cleared ? undefined : pair;
+      } else {
+        assert.ok(pair.startsWith("__Host-gym="), pair);
+        cookie = pair;
+      }
     }
     if (["image/png", "application/pdf"].includes(response.headers.get("content-type"))) {
       return Buffer.from(await response.arrayBuffer());
@@ -835,17 +848,45 @@ test("authentication, members, private photos and attendance on MariaDB", async 
   const currentNumber = Number(historicalInvoice.invoice_number);
   const floor = currentNumber + 5;
   const revisedSettings = { ...currentSettings.settings, gym_name: "Fixture Gym Settings",
-    invoice_start_number: floor, tax_enabled: true, tax_label: "Fixture Tax", tax_rate_basis_points: 1000,
+    invoice_start_number: floor, cash_bill_number: floor, mobile_banking_bill_number: floor + 1000, tax_enabled: true, tax_label: "Fixture Tax", tax_rate_basis_points: 1000,
     weekly_closing_day: (currentSettings.settings.weekly_closing_day + 1) % 7 };
   await request(settingsSave, 403, revisedSettings, false);
   await request(settingsSave, 422, { ...revisedSettings, role: "admin" });
   await request(settingsSave, 422, { ...revisedSettings, weekly_closing_day: 7 });
   await request(settingsSave, 422, { ...revisedSettings, tax_rate_basis_points: 10001 });
-  await request(settingsSave, 409, { ...revisedSettings, invoice_start_number: currentNumber });
+  // Any positive bill number is accepted, even one already used historically;
+  // allocation skips taken numbers instead of rejecting the setting.
+  const lowSettings = (await request(settingsSave, 200, { ...revisedSettings, invoice_start_number: 1, cash_bill_number: 1, mobile_banking_bill_number: 3 })).settings;
+  assert.equal(lowSettings.cash_bill_number, 1);
+  assert.equal(lowSettings.mobile_banking_bill_number, 3);
+  const lowCashPreview = Number((await request("billing/next-number?paymentMethod=cash", 200)).billNumber);
+  assert.ok(lowCashPreview >= 1 && lowCashPreview !== currentNumber);
+  const hugeSettings = (await request(settingsSave, 200, { ...revisedSettings, invoice_start_number: 1000, cash_bill_number: 1000, mobile_banking_bill_number: 30000000 })).settings;
+  assert.equal(hugeSettings.mobile_banking_bill_number, 30000000);
+  assert.equal((await request("billing/next-number?paymentMethod=mobile_banking", 200)).billNumber, "30000000");
+  // Exact frontend payload shape (AdminSettings.tsx), including the legacy
+  // singleton `id` older clients sent and low Mobile Banking numbers.
+  const frontendPayload = {
+    id: 1, gym_name: "A&A Health Club", logo_url: null, phone: "+977 98XXXXXXXX",
+    email: "info@aahealthclub.com", address: "Butwal, Rupandehi, Nepal",
+    operating_hours: "Daily, 5:00 AM - 9:00 PM", weekly_closing_day: 6, expiry_warning_days: 7,
+    absent_after_days: 8, default_membership_type: "monthly", date_display_preference: "bs",
+    attendance_holiday_lock: true, invoice_prefix: "GYM", invoice_start_number: 10058,
+    cash_bill_number: 10058, mobile_banking_bill_number: 8, currency_code: "NPR",
+    currency_minor_unit: 2, tax_enabled: false, tax_label: "Tax", tax_rate_basis_points: 0,
+    pan_vat_number: null, receipt_footer: "Thank you for choosing us.", allow_negative_stock: false,
+  };
+  const frontendSaved = (await request(settingsSave, 200, frontendPayload)).settings;
+  assert.equal(frontendSaved.cash_bill_number, 10058);
+  assert.equal(frontendSaved.mobile_banking_bill_number, 8);
+  await request(settingsSave, 422, { ...frontendPayload, id: 2 });
   const savedSettings = (await request(settingsSave, 200, revisedSettings)).settings;
   assert.equal(savedSettings.gym_name, revisedSettings.gym_name);
   assert.equal(savedSettings.weekly_closing_day, revisedSettings.weekly_closing_day);
   assert.equal((await request("admin/settings", 200)).settings.invoice_start_number, floor);
+  assert.equal((await request("admin/settings", 200)).settings.mobile_banking_bill_number, floor + 1000);
+  assert.equal((await request("billing/next-number?paymentMethod=cash", 200)).billNumber, String(floor));
+  assert.equal((await request("billing/next-number?paymentMethod=mobile_banking", 200)).billNumber, String(floor + 1000));
   const settingsBill = await request("invoices/services/issue", 201, {
     customerName: "Fixture settings buyer", service: { kind: "miscellaneous", description: "Fixture charge", unitPriceMinor: 5000 },
   }, true, paymentKey());
@@ -854,7 +895,9 @@ test("authentication, members, private photos and attendance on MariaDB", async 
   assert.equal(settingsReceipt.invoice.tax_minor, 500);
   assert.equal(settingsReceipt.invoice.tax_label, "Fixture Tax");
   assert.deepEqual((await request(historicalReceiptPath, 200)).invoice, historicalInvoice);
-  await request(settingsSave, 200, { ...currentSettings.settings, invoice_start_number: floor });
+  const restoreSettings = { ...currentSettings.settings };
+  delete restoreSettings.invoice_start_number; delete restoreSettings.cash_bill_number; delete restoreSettings.mobile_banking_bill_number;
+  await request(settingsSave, 200, restoreSettings);
   const importPath = "admin/legacy-import";
   const legacyId = randomBytes(5).readUIntBE(0, 5);
   const memberCode = `LEG-${String(legacyId).padStart(6, "0")}`;
@@ -992,6 +1035,211 @@ test("authentication, members, private photos and attendance on MariaDB", async 
   await request("logout", 200, {});
   await request("admin", 401);
   await request(photoPath, 401);
+
+  // Two-factor authentication: enrol, pending-session rejection, TOTP and
+  // recovery-code login, single-use recovery codes, throttling, CLI reset.
+  const totpCode = (secret, counterOffset = 0) => {
+    const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+    let bits = 0, value = 0;
+    const key = [];
+    for (const char of secret) {
+      value = (value << 5) | alphabet.indexOf(char);
+      bits += 5;
+      if (bits >= 8) { key.push((value >> (bits - 8)) & 255); bits -= 8; }
+    }
+    const counter = Math.floor(Date.now() / 30000) + counterOffset;
+    const message = Buffer.alloc(8);
+    message.writeBigUInt64BE(BigInt(counter));
+    const hash = createHmac("sha1", Buffer.from(key)).update(message).digest();
+    const offset = hash[19] & 15;
+    const binary = ((hash[offset] & 127) << 24) | (hash[offset + 1] << 16) | (hash[offset + 2] << 8) | hash[offset + 3];
+    return String(binary % 1000000).padStart(6, "0");
+  };
+  const mfaId = randomUUID();
+  const mfaAdmin = `${mfaId}@example.test`;
+  php("backend/bin/account.php", ["create", mfaId, mfaAdmin, "admin"], password);
+  assert.equal((await request("login", 200, { email: mfaAdmin, password })).user.id, mfaId);
+  assert.deepEqual(await request("auth/mfa/status", 200), { enabled: false, recoveryCodesRemaining: 0 });
+  const enrolment = await request("auth/mfa/enrol", 200, {});
+  assert.match(enrolment.secret, /^[A-Z2-7]{32}$/);
+  assert.ok(enrolment.otpauthUrl.startsWith("otpauth://totp/"));
+  await request("auth/mfa/confirm", 401, { code: totpCode(enrolment.secret), password: "wrong-password-value" });
+  await request("auth/mfa/confirm", 401, { code: "000000" === totpCode(enrolment.secret) ? "111111" : "000000", password });
+  const confirmed = await request("auth/mfa/confirm", 200, { code: totpCode(enrolment.secret), password });
+  assert.equal(confirmed.recoveryCodes.length, 10);
+  assert.deepEqual(await request("auth/mfa/status", 200), { enabled: true, recoveryCodesRemaining: 10 });
+  await request("auth/mfa/enrol", 409, {});
+  await request("logout", 200, {});
+
+  // Password alone now leaves a pending session that cannot use protected routes.
+  const pending = await request("login", 200, { email: mfaAdmin, password });
+  assert.equal(pending.user, null);
+  assert.equal(pending.mfaRequired, true);
+  assert.equal((await request("session", 200)).mfaRequired, true);
+  await request("admin", 401);
+  await request("admin/settings", 401);
+  await request("members/save", 401, { full_name: "Pending fixture" });
+  await request("auth/mfa", 401, { code: "000000" === totpCode(enrolment.secret, 1) ? "111111" : "000000" });
+  // The enrolment code itself is replay-protected; the next step's code works.
+  await request("auth/mfa", 401, { code: totpCode(enrolment.secret) });
+  const loginCode = totpCode(enrolment.secret, 1);
+  assert.equal((await request("auth/mfa", 200, { code: loginCode })).user.id, mfaId);
+  await request("admin", 200);
+  await request("logout", 200, {});
+
+  // Recovery codes work once only.
+  await request("login", 200, { email: mfaAdmin, password });
+  assert.equal((await request("auth/mfa", 200, { code: confirmed.recoveryCodes[0] })).user.id, mfaId);
+  await request("logout", 200, {});
+  await request("login", 200, { email: mfaAdmin, password });
+  await request("auth/mfa", 401, { code: confirmed.recoveryCodes[0] });
+  assert.equal((await request("auth/mfa", 200, { code: confirmed.recoveryCodes[1] })).user.id, mfaId);
+  assert.deepEqual(await request("auth/mfa/status", 200), { enabled: true, recoveryCodesRemaining: 8 });
+
+  // Disable requires password plus a current code. The code consumed at
+  // sign-in cannot be replayed to disable MFA within its validity window.
+  await request("auth/mfa/disable", 401, { password, code: loginCode });
+  await request("auth/mfa/disable", 401, { password: "wrong-password-value", code: confirmed.recoveryCodes[2] });
+  await request("auth/mfa/disable", 401, { password, code: "000000" === totpCode(enrolment.secret, 1) ? "111111" : "000000" });
+  assert.deepEqual(await request("auth/mfa/disable", 200, { password, code: confirmed.recoveryCodes[2] }), { enabled: false });
+  await request("logout", 200, {});
+  assert.equal((await request("login", 200, { email: mfaAdmin, password })).user.id, mfaId);
+
+  // Code attempts are throttled; CLI mfa-reset recovers a locked-out admin.
+  const reEnrolment = await request("auth/mfa/enrol", 200, {});
+  await request("auth/mfa/confirm", 200, { code: totpCode(reEnrolment.secret), password });
+  await request("logout", 200, {});
+  await request("login", 200, { email: mfaAdmin, password });
+  const wrongCode = "000000" === totpCode(reEnrolment.secret, 1) ? "111111" : "000000";
+  for (let count = 0; count < 10; count++) {
+    await request("auth/mfa", 401, { code: wrongCode });
+  }
+  await request("auth/mfa", 429, { code: totpCode(reEnrolment.secret, 1) });
+  php("backend/bin/account.php", ["mfa-reset", mfaId], "");
+  await request("admin", 401);
+  assert.equal((await request("login", 200, { email: mfaAdmin, password })).user.id, mfaId);
+  assert.deepEqual(await request("auth/mfa/status", 200), { enabled: false, recoveryCodesRemaining: 0 });
+  await request("logout", 200, {});
+
+  // Trusted browsers: opt-in at the code step, then password alone signs in
+  // on that browser for 30 days. Direct DB access is used only to expire a
+  // device, plant another account's device, and reset login throttling
+  // between the many sign-ins below.
+  const dbExec = (sql, params = []) => {
+    const code =
+      "$db = new PDO(getenv('GYM_DB_DSN'), getenv('GYM_DB_USER'), getenv('GYM_DB_PASSWORD'));" +
+      "$db->prepare($argv[1])->execute(json_decode($argv[2], true));";
+    const result = spawnSync("php", [...phpArgs, "-r", code, sql, JSON.stringify(params)], {
+      cwd: root, encoding: "utf8", env: process.env,
+    });
+    assert.equal(result.status, 0, result.stderr || result.error?.message);
+  };
+  const clearLoginLimits = () => dbExec("DELETE FROM login_limits");
+  clearLoginLimits();
+  assert.equal((await request("login", 200, { email: mfaAdmin, password })).user.id, mfaId);
+  const trustEnrolment = await request("auth/mfa/enrol", 200, {});
+  const trustConfirmed = await request("auth/mfa/confirm", 200, { code: totpCode(trustEnrolment.secret), password });
+  assert.deepEqual(await request("auth/mfa/trusted-devices", 200), { devices: [] });
+  await request("logout", 200, {});
+  await request("login", 200, { email: mfaAdmin, password });
+  assert.equal(
+    (await request("auth/mfa", 200, { code: totpCode(trustEnrolment.secret, 1), trustDevice: true })).user.id,
+    mfaId,
+  );
+  assert.match(trustedCookie, /^__Host-gym-trusted=[a-f0-9]{64}$/);
+  const listed = await request("auth/mfa/trusted-devices", 200);
+  assert.equal(listed.devices.length, 1);
+  assert.equal(listed.devices[0].current, true);
+  assert.equal(listed.devices[0].label, "Unknown browser");
+  await request("logout", 200, {});
+
+  // Password plus trusted cookie skips the code and rotates the token.
+  const beforeRotation = trustedCookie;
+  const trustedLogin = await request("login", 200, { email: mfaAdmin, password });
+  assert.equal(trustedLogin.user.id, mfaId);
+  assert.equal(trustedLogin.mfaRequired, false);
+  assert.notEqual(trustedCookie, beforeRotation);
+
+  // Revoking the device brings the code step back.
+  const revoked = await request("auth/mfa/trusted-devices/revoke", 200, { id: listed.devices[0].id });
+  assert.deepEqual(revoked, { devices: [] });
+  assert.equal(trustedCookie, undefined);
+  await request("logout", 200, {});
+  assert.equal((await request("login", 200, { email: mfaAdmin, password })).mfaRequired, true);
+  await request("auth/mfa", 200, { code: trustConfirmed.recoveryCodes[0], trustDevice: true });
+  await request("logout", 200, {});
+
+  // A tampered cookie and another account's cookie both fall back to the code.
+  clearLoginLimits();
+  const validTrusted = trustedCookie;
+  trustedCookie = validTrusted.slice(0, -1) + (validTrusted.endsWith("0") ? "1" : "0");
+  assert.equal((await request("login", 200, { email: mfaAdmin, password })).mfaRequired, true);
+  trustedCookie = validTrusted;
+  await request("auth/mfa", 200, { code: trustConfirmed.recoveryCodes[1] });
+  await request("logout", 200, {});
+  const otherToken = "a".repeat(64);
+  dbExec(
+    "INSERT INTO admin_trusted_devices (account_id, token_hash, label, expires_at) VALUES (?, ?, 'Other account', DATE_ADD(NOW(), INTERVAL 1 DAY))",
+    [id, createHash("sha256").update(otherToken).digest("hex")],
+  );
+  trustedCookie = `__Host-gym-trusted=${otherToken}`;
+  assert.equal((await request("login", 200, { email: mfaAdmin, password })).mfaRequired, true);
+  trustedCookie = validTrusted;
+  await request("auth/mfa", 200, { code: trustConfirmed.recoveryCodes[2] });
+  dbExec("DELETE FROM admin_trusted_devices WHERE account_id = ?", [id]);
+  await request("logout", 200, {});
+
+  // An expired device falls back to the code; re-trusting replaces it.
+  clearLoginLimits();
+  dbExec("UPDATE admin_trusted_devices SET expires_at = DATE_SUB(NOW(), INTERVAL 1 DAY) WHERE account_id = ?", [mfaId]);
+  assert.equal((await request("login", 200, { email: mfaAdmin, password })).mfaRequired, true);
+  await request("auth/mfa", 200, { code: trustConfirmed.recoveryCodes[3], trustDevice: true });
+  assert.equal((await request("auth/mfa/trusted-devices", 200)).devices.length, 1);
+
+  // Revoke-all clears every device and the cookie.
+  assert.deepEqual(await request("auth/mfa/trusted-devices/revoke-all", 200, {}), { devices: [] });
+  assert.equal(trustedCookie, undefined);
+  await request("logout", 200, {});
+  assert.equal((await request("login", 200, { email: mfaAdmin, password })).mfaRequired, true);
+  await request("auth/mfa", 200, { code: trustConfirmed.recoveryCodes[4], trustDevice: true });
+
+  // Disabling MFA revokes trusted browsers server-side, not just the cookie.
+  clearLoginLimits();
+  const beforeDisable = trustedCookie;
+  await request("auth/mfa/disable", 200, { password, code: trustConfirmed.recoveryCodes[5] });
+  assert.equal(trustedCookie, undefined);
+  await request("logout", 200, {});
+  assert.equal((await request("login", 200, { email: mfaAdmin, password })).user.id, mfaId);
+  const finalEnrolment = await request("auth/mfa/enrol", 200, {});
+  const finalConfirmed = await request("auth/mfa/confirm", 200, { code: totpCode(finalEnrolment.secret), password });
+  await request("logout", 200, {});
+  trustedCookie = beforeDisable;
+  assert.equal((await request("login", 200, { email: mfaAdmin, password })).mfaRequired, true);
+  await request("auth/mfa", 200, { code: totpCode(finalEnrolment.secret, 1), trustDevice: true });
+  await request("logout", 200, {});
+
+  // A CLI password reset also revokes trusted browsers.
+  clearLoginLimits();
+  php("backend/bin/account.php", ["reset", mfaId], password);
+  assert.equal((await request("login", 200, { email: mfaAdmin, password })).mfaRequired, true);
+  await request("auth/mfa", 200, { code: finalConfirmed.recoveryCodes[0], trustDevice: true });
+  await request("logout", 200, {});
+
+  // CLI mfa-reset revokes them too; re-enrolling starts with none.
+  const beforeReset = trustedCookie;
+  php("backend/bin/account.php", ["mfa-reset", mfaId], "");
+  assert.equal((await request("login", 200, { email: mfaAdmin, password })).user.id, mfaId);
+  const resetEnrolment = await request("auth/mfa/enrol", 200, {});
+  await request("auth/mfa/confirm", 200, { code: totpCode(resetEnrolment.secret), password });
+  assert.deepEqual(await request("auth/mfa/trusted-devices", 200), { devices: [] });
+  await request("logout", 200, {});
+  trustedCookie = beforeReset;
+  assert.equal((await request("login", 200, { email: mfaAdmin, password })).mfaRequired, true);
+  await request("auth/mfa", 200, { code: totpCode(resetEnrolment.secret, 1) });
+  await request("logout", 200, {});
+  trustedCookie = undefined;
+  clearLoginLimits();
+
   const missing = `${randomUUID()}@example.test`;
   for (let count = 0; count < 10; count++) {
     await request("login", 401, { email: missing, password });

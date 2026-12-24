@@ -52,7 +52,8 @@ final class GymReconciliation
             'stock' => $this->rows('SELECT sku, CAST(current_quantity AS CHAR) AS quantity, is_active
                 FROM inventory_product_variants ORDER BY BINARY sku'),
             'staffRoles' => $this->rows('SELECT role, CAST(COUNT(*) AS CHAR) AS records FROM admin_accounts GROUP BY role ORDER BY role'),
-            'invoiceSequence' => (string) $this->db->query('SELECT next_number FROM invoice_number_sequences WHERE id = 1')->fetchColumn(),
+            'invoiceSequence' => (string) $this->db->query("SELECT next_number FROM invoice_number_sequences WHERE bill_number_type = 'cash'")->fetchColumn(),
+            'mobileBankingInvoiceSequence' => (string) $this->db->query("SELECT next_number FROM invoice_number_sequences WHERE bill_number_type = 'mobile_banking'")->fetchColumn(),
         ];
     }
 

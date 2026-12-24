@@ -1,19 +1,15 @@
 import { useEffect, useState } from "react";
 import type { SyntheticEvent } from "react";
-import { supabase } from "@src/Client/supabase";
-import { phpGet, phpPost, usePhpApi } from "@src/Client/phpApi";
-
+import { phpGet, phpPost } from "@src/Client/phpApi";
 type HeroMetric = {
   label: string;
   value: string;
   icon: string;
 };
-
 type GalleryImage = {
   url: string;
   alt: string;
 };
-
 type Content = {
   hero_badge: string;
   hero_title: string;
@@ -23,27 +19,21 @@ type Content = {
   hero_primary_cta_link: string;
   hero_secondary_cta_text: string;
   hero_secondary_cta_link: string;
-
   hero_metrics: HeroMetric[];
-
   status_title: string;
   zones_title: string;
   coaches_title: string;
   coaches_subtitle: string;
-
   maximus_badge: string;
   maximus_title: string;
   maximus_description: string;
   maximus_image: string;
   maximus_learn_more_link: string;
   maximus_instagram_link: string;
-
   gallery_title: string;
   gallery_images: GalleryImage[];
-
   testimonials_title: string;
   testimonials_subtitle: string;
-
   final_cta_title: string;
   final_cta_description: string;
   final_primary_cta_text: string;
@@ -51,7 +41,6 @@ type Content = {
   final_secondary_cta_text: string;
   final_secondary_cta_link: string;
 };
-
 type StatusRow = {
   id: number;
   label: string;
@@ -59,31 +48,18 @@ type StatusRow = {
   sort_order: number;
   is_active: boolean;
 };
-
 type PointRow = {
   id: number;
   point: string;
   sort_order: number;
   is_active: boolean;
 };
-
-const iconOptions = [
-  "Dumbbell",
-  "ShieldCheck",
-  "Star",
-  "Trophy",
-  "Clock3",
-  "Activity",
-  "BarChart3",
-];
-
+const iconOptions = ["Dumbbell", "ShieldCheck", "Star", "Trophy", "Clock3", "Activity", "BarChart3"];
 const emptyContent: Content = {
   hero_badge: "A&A Health Club | Butwal, Rupandehi",
   hero_title: "Train hard. Lift right. Stay consistent.",
-  hero_description:
-    "A serious training environment with proper coaching, modern equipment, and programs for strength, fat loss, and performance.",
-  hero_image:
-    "https://images.unsplash.com/photo-1534438327276-14e5300c3a48?q=80&w=1800&auto=format&fit=crop",
+  hero_description: "A serious training environment with proper coaching, modern equipment, and programs for strength, fat loss, and performance.",
+  hero_image: "https://images.unsplash.com/photo-1534438327276-14e5300c3a48?q=80&w=1800&auto=format&fit=crop",
   hero_primary_cta_text: "Book trial session",
   hero_primary_cta_link: "/contact",
   hero_secondary_cta_text: "View membership",
@@ -100,10 +76,8 @@ const emptyContent: Content = {
   coaches_subtitle: "Train with experienced coaches for strength, fat loss, and functional performance.",
   maximus_badge: "Maximus Strength",
   maximus_title: "Powerlifting Group",
-  maximus_description:
-    "Dedicated powerlifting training for lifters focused on Squat, Bench, and Deadlift progression.",
-  maximus_image:
-    "https://images.unsplash.com/photo-1574680096145-d05b474e2155?q=80&w=1600&auto=format&fit=crop",
+  maximus_description: "Dedicated powerlifting training for lifters focused on Squat, Bench, and Deadlift progression.",
+  maximus_image: "https://images.unsplash.com/photo-1574680096145-d05b474e2155?q=80&w=1600&auto=format&fit=crop",
   maximus_learn_more_link: "/about#maximus-strength",
   maximus_instagram_link: "https://www.instagram.com/teammaximusstrength/",
   gallery_title: "Inside Our Gym",
@@ -134,24 +108,20 @@ const emptyContent: Content = {
   final_secondary_cta_text: "View pricing",
   final_secondary_cta_link: "/pricing",
 };
-
 const emptyStatusForm = {
   label: "",
   value: "",
   sort_order: 0,
   is_active: true,
 };
-
 const emptyPointForm = {
   point: "",
   sort_order: 0,
   is_active: true,
 };
-
 function FieldLabel({ children }: { children: string }) {
   return <label className="text-xs font-semibold text-zinc-300">{children}</label>;
 }
-
 const normalizeHeroMetrics = (value: any): HeroMetric[] => {
   if (!Array.isArray(value)) return emptyContent.hero_metrics;
   const cleaned = value
@@ -163,49 +133,44 @@ const normalizeHeroMetrics = (value: any): HeroMetric[] => {
     .filter((m: HeroMetric) => m.label && m.value);
   return cleaned.length ? cleaned : emptyContent.hero_metrics;
 };
-
 const normalizeGalleryImages = (value: any): GalleryImage[] => {
   if (!Array.isArray(value)) return emptyContent.gallery_images;
   const cleaned = value
     .map((g: any) =>
       typeof g === "string"
         ? { url: g.trim(), alt: "" }
-        : { url: String(g?.url ?? "").trim(), alt: String(g?.alt ?? "").trim() }
+        : {
+            url: String(g?.url ?? "").trim(),
+            alt: String(g?.alt ?? "").trim(),
+          },
     )
     .filter((g: GalleryImage) => g.url);
   return cleaned.length ? cleaned : emptyContent.gallery_images;
 };
-
 export default function AdminHome() {
   const [content, setContent] = useState<Content>(emptyContent);
   const [contentMsg, setContentMsg] = useState("");
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
   const [saving, setSaving] = useState(false);
-
   const [statusRows, setStatusRows] = useState<StatusRow[]>([]);
   const [statusForm, setStatusForm] = useState(emptyStatusForm);
   const [statusEditingId, setStatusEditingId] = useState<number | null>(null);
   const [statusMsg, setStatusMsg] = useState("");
-
   const [pointRows, setPointRows] = useState<PointRow[]>([]);
   const [pointForm, setPointForm] = useState(emptyPointForm);
   const [pointEditingId, setPointEditingId] = useState<number | null>(null);
   const [pointMsg, setPointMsg] = useState("");
-
   const load = async () => {
-    const { content: contentData, status: statusData, points: pointsData } = usePhpApi
-      ? await phpGet<{ content: Partial<Content> | null; status: StatusRow[]; points: PointRow[] }>("/studio/home")
-      : await Promise.all([
-      supabase.from("home_content").select("*").eq("id", 1).maybeSingle(),
-      supabase.from("home_status_items").select("*").order("sort_order", { ascending: true }),
-      supabase.from("home_maximus_points").select("*").order("sort_order", { ascending: true }),
-    ]).then(([page, status, points]) => {
-      const issue = page.error ?? status.error ?? points.error;
-      if (issue) throw new Error(issue.message);
-      return { content: page.data as Partial<Content> | null, status: status.data as StatusRow[], points: points.data as PointRow[] };
-    });
-
+    const {
+      content: contentData,
+      status: statusData,
+      points: pointsData,
+    } = await phpGet<{
+      content: Partial<Content> | null;
+      status: StatusRow[];
+      points: PointRow[];
+    }>("/studio/home");
     if (contentData) {
       setContent({
         ...emptyContent,
@@ -216,27 +181,23 @@ export default function AdminHome() {
     } else {
       setContent(emptyContent);
     }
-
     setStatusRows((statusData as StatusRow[]) || []);
     setPointRows((pointsData as PointRow[]) || []);
   };
-
   useEffect(() => {
-    void load().catch((issue: Error) => setLoadError(issue.message)).finally(() => setLoading(false));
+    void load()
+      .catch((issue: Error) => setLoadError(issue.message))
+      .finally(() => setLoading(false));
   }, []);
-
   const changeList = async (list: "status" | "points", id: number | null, item?: typeof emptyStatusForm | typeof emptyPointForm) => {
-    if (usePhpApi) {
-      await phpPost("/studio/home/save", { action: item ? "item" : "delete", list, id, item });
-      return;
-    }
-    const table = supabase.from(list === "status" ? "home_status_items" : "home_maximus_points");
-    const { error } = item
-      ? await (id ? table.update(item).eq("id", id) : table.insert(item))
-      : await table.delete().eq("id", id);
-    if (error) throw new Error(error.message);
+    await phpPost("/studio/home/save", {
+      action: item ? "item" : "delete",
+      list,
+      id,
+      item,
+    });
+    return;
   };
-
   const updateHeroMetric = (index: number, key: keyof HeroMetric, value: string) => {
     setContent((prev) => {
       const next = [...prev.hero_metrics];
@@ -244,21 +205,18 @@ export default function AdminHome() {
       return { ...prev, hero_metrics: next };
     });
   };
-
   const addHeroMetric = () => {
     setContent((prev) => ({
       ...prev,
       hero_metrics: [...prev.hero_metrics, { label: "", value: "", icon: "Dumbbell" }],
     }));
   };
-
   const removeHeroMetric = (index: number) => {
     setContent((prev) => ({
       ...prev,
       hero_metrics: prev.hero_metrics.filter((_, i) => i !== index),
     }));
   };
-
   const updateGalleryImage = (index: number, key: keyof GalleryImage, value: string) => {
     setContent((prev) => {
       const next = [...prev.gallery_images];
@@ -266,21 +224,18 @@ export default function AdminHome() {
       return { ...prev, gallery_images: next };
     });
   };
-
   const addGalleryImage = () => {
     setContent((prev) => ({
       ...prev,
       gallery_images: [...prev.gallery_images, { url: "", alt: "" }],
     }));
   };
-
   const removeGalleryImage = (index: number) => {
     setContent((prev) => ({
       ...prev,
       gallery_images: prev.gallery_images.filter((_, i) => i !== index),
     }));
   };
-
   const saveContent = async (e: SyntheticEvent<HTMLFormElement>) => {
     e.preventDefault();
     setSaving(true);
@@ -302,13 +257,11 @@ export default function AdminHome() {
         }))
         .filter((g) => g.url),
     };
-
     try {
-      if (usePhpApi) await phpPost("/studio/home/save", { action: "content", content: payload });
-      else {
-        const { error } = await supabase.from("home_content").upsert(payload, { onConflict: "id" });
-        if (error) throw new Error(error.message);
-      }
+      await phpPost("/studio/home/save", {
+        action: "content",
+        content: payload,
+      });
       await load();
       setContentMsg("Home content saved.");
     } catch (issue) {
@@ -317,11 +270,9 @@ export default function AdminHome() {
       setSaving(false);
     }
   };
-
   const saveStatus = async (e: SyntheticEvent<HTMLFormElement>) => {
     e.preventDefault();
     setStatusMsg("");
-
     try {
       await changeList("status", statusEditingId, statusForm);
       setStatusForm(emptyStatusForm);
@@ -332,7 +283,6 @@ export default function AdminHome() {
       setStatusMsg(issue instanceof Error ? issue.message : "Could not save status.");
     }
   };
-
   const onEditStatus = (row: StatusRow) => {
     setStatusEditingId(row.id);
     setStatusForm({
@@ -342,7 +292,6 @@ export default function AdminHome() {
       is_active: row.is_active,
     });
   };
-
   const onDeleteStatus = async (id: number) => {
     const ok = window.confirm("Delete this status item?");
     if (!ok) return;
@@ -354,17 +303,14 @@ export default function AdminHome() {
       setStatusMsg(issue instanceof Error ? issue.message : "Could not delete status.");
     }
   };
-
   const resetStatusForm = () => {
     setStatusEditingId(null);
     setStatusForm(emptyStatusForm);
     setStatusMsg("");
   };
-
   const savePoint = async (e: SyntheticEvent<HTMLFormElement>) => {
     e.preventDefault();
     setPointMsg("");
-
     try {
       await changeList("points", pointEditingId, pointForm);
       setPointForm(emptyPointForm);
@@ -375,7 +321,6 @@ export default function AdminHome() {
       setPointMsg(issue instanceof Error ? issue.message : "Could not save point.");
     }
   };
-
   const onEditPoint = (row: PointRow) => {
     setPointEditingId(row.id);
     setPointForm({
@@ -384,7 +329,6 @@ export default function AdminHome() {
       is_active: row.is_active,
     });
   };
-
   const onDeletePoint = async (id: number) => {
     const ok = window.confirm("Delete this Maximus point?");
     if (!ok) return;
@@ -396,16 +340,13 @@ export default function AdminHome() {
       setPointMsg(issue instanceof Error ? issue.message : "Could not delete point.");
     }
   };
-
   const resetPointForm = () => {
     setPointEditingId(null);
     setPointForm(emptyPointForm);
     setPointMsg("");
   };
-
   if (loading) return <p role="status">Loading homepage editor…</p>;
   if (loadError) return <p role="alert">{loadError}</p>;
-
   return (
     <div className="space-y-6">
       <form onSubmit={saveContent} className="rounded-2xl bg-black/35 p-6 space-y-4">
@@ -413,36 +354,88 @@ export default function AdminHome() {
 
         <div className="pt-1 text-sm font-bold text-white">Hero</div>
         <FieldLabel>Hero Badge</FieldLabel>
-        <input className="w-full rounded-xl bg-white/10 px-4 py-3 text-white" value={content.hero_badge} onChange={(e) => setContent({ ...content, hero_badge: e.target.value })} />
+        <input
+          className="w-full rounded-xl bg-white/10 px-4 py-3 text-white"
+          value={content.hero_badge}
+          onChange={(e) => setContent({ ...content, hero_badge: e.target.value })}
+        />
 
         <FieldLabel>Hero Title</FieldLabel>
-        <input className="w-full rounded-xl bg-white/10 px-4 py-3 text-white" value={content.hero_title} onChange={(e) => setContent({ ...content, hero_title: e.target.value })} />
+        <input
+          className="w-full rounded-xl bg-white/10 px-4 py-3 text-white"
+          value={content.hero_title}
+          onChange={(e) => setContent({ ...content, hero_title: e.target.value })}
+        />
 
         <FieldLabel>Hero Description</FieldLabel>
-        <textarea className="w-full rounded-xl bg-white/10 px-4 py-3 text-white" value={content.hero_description} onChange={(e) => setContent({ ...content, hero_description: e.target.value })} />
+        <textarea
+          className="w-full rounded-xl bg-white/10 px-4 py-3 text-white"
+          value={content.hero_description}
+          onChange={(e) => setContent({ ...content, hero_description: e.target.value })}
+        />
 
         <FieldLabel>Hero Image URL</FieldLabel>
-        <input className="w-full rounded-xl bg-white/10 px-4 py-3 text-white" value={content.hero_image} onChange={(e) => setContent({ ...content, hero_image: e.target.value })} />
+        <input
+          className="w-full rounded-xl bg-white/10 px-4 py-3 text-white"
+          value={content.hero_image}
+          onChange={(e) => setContent({ ...content, hero_image: e.target.value })}
+        />
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
           <div className="space-y-1">
             <FieldLabel>Primary CTA Text</FieldLabel>
-            <input className="w-full rounded-xl bg-white/10 px-4 py-3 text-white" value={content.hero_primary_cta_text} onChange={(e) => setContent({ ...content, hero_primary_cta_text: e.target.value })} />
+            <input
+              className="w-full rounded-xl bg-white/10 px-4 py-3 text-white"
+              value={content.hero_primary_cta_text}
+              onChange={(e) =>
+                setContent({
+                  ...content,
+                  hero_primary_cta_text: e.target.value,
+                })
+              }
+            />
           </div>
           <div className="space-y-1">
             <FieldLabel>Primary CTA Link</FieldLabel>
-            <input className="w-full rounded-xl bg-white/10 px-4 py-3 text-white" value={content.hero_primary_cta_link} onChange={(e) => setContent({ ...content, hero_primary_cta_link: e.target.value })} />
+            <input
+              className="w-full rounded-xl bg-white/10 px-4 py-3 text-white"
+              value={content.hero_primary_cta_link}
+              onChange={(e) =>
+                setContent({
+                  ...content,
+                  hero_primary_cta_link: e.target.value,
+                })
+              }
+            />
           </div>
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
           <div className="space-y-1">
             <FieldLabel>Secondary CTA Text</FieldLabel>
-            <input className="w-full rounded-xl bg-white/10 px-4 py-3 text-white" value={content.hero_secondary_cta_text} onChange={(e) => setContent({ ...content, hero_secondary_cta_text: e.target.value })} />
+            <input
+              className="w-full rounded-xl bg-white/10 px-4 py-3 text-white"
+              value={content.hero_secondary_cta_text}
+              onChange={(e) =>
+                setContent({
+                  ...content,
+                  hero_secondary_cta_text: e.target.value,
+                })
+              }
+            />
           </div>
           <div className="space-y-1">
             <FieldLabel>Secondary CTA Link</FieldLabel>
-            <input className="w-full rounded-xl bg-white/10 px-4 py-3 text-white" value={content.hero_secondary_cta_link} onChange={(e) => setContent({ ...content, hero_secondary_cta_link: e.target.value })} />
+            <input
+              className="w-full rounded-xl bg-white/10 px-4 py-3 text-white"
+              value={content.hero_secondary_cta_link}
+              onChange={(e) =>
+                setContent({
+                  ...content,
+                  hero_secondary_cta_link: e.target.value,
+                })
+              }
+            />
           </div>
         </div>
 
@@ -458,15 +451,27 @@ export default function AdminHome() {
               <div key={idx} className="rounded-xl bg-white/5 p-3 grid grid-cols-1 md:grid-cols-3 gap-3">
                 <div className="space-y-1">
                   <FieldLabel>Label</FieldLabel>
-                  <input className="w-full rounded-lg bg-white/10 px-3 py-2 text-white" value={m.label} onChange={(e) => updateHeroMetric(idx, "label", e.target.value)} />
+                  <input
+                    className="w-full rounded-lg bg-white/10 px-3 py-2 text-white"
+                    value={m.label}
+                    onChange={(e) => updateHeroMetric(idx, "label", e.target.value)}
+                  />
                 </div>
                 <div className="space-y-1">
                   <FieldLabel>Value</FieldLabel>
-                  <input className="w-full rounded-lg bg-white/10 px-3 py-2 text-white" value={m.value} onChange={(e) => updateHeroMetric(idx, "value", e.target.value)} />
+                  <input
+                    className="w-full rounded-lg bg-white/10 px-3 py-2 text-white"
+                    value={m.value}
+                    onChange={(e) => updateHeroMetric(idx, "value", e.target.value)}
+                  />
                 </div>
                 <div className="space-y-1">
                   <FieldLabel>Icon</FieldLabel>
-                  <select className="w-full rounded-lg bg-white/10 px-3 py-2 text-white" value={m.icon} onChange={(e) => updateHeroMetric(idx, "icon", e.target.value)}>
+                  <select
+                    className="w-full rounded-lg bg-white/10 px-3 py-2 text-white"
+                    value={m.icon}
+                    onChange={(e) => updateHeroMetric(idx, "icon", e.target.value)}
+                  >
                     {iconOptions.map((icon) => (
                       <option key={icon} value={icon} className="bg-black">
                         {icon}
@@ -484,44 +489,98 @@ export default function AdminHome() {
 
         <div className="pt-1 text-sm font-bold text-white">Section Titles</div>
         <FieldLabel>Status Section Title</FieldLabel>
-        <input className="w-full rounded-xl bg-white/10 px-4 py-3 text-white" value={content.status_title} onChange={(e) => setContent({ ...content, status_title: e.target.value })} />
+        <input
+          className="w-full rounded-xl bg-white/10 px-4 py-3 text-white"
+          value={content.status_title}
+          onChange={(e) => setContent({ ...content, status_title: e.target.value })}
+        />
 
         <FieldLabel>Zones Section Title</FieldLabel>
-        <input className="w-full rounded-xl bg-white/10 px-4 py-3 text-white" value={content.zones_title} onChange={(e) => setContent({ ...content, zones_title: e.target.value })} />
+        <input
+          className="w-full rounded-xl bg-white/10 px-4 py-3 text-white"
+          value={content.zones_title}
+          onChange={(e) => setContent({ ...content, zones_title: e.target.value })}
+        />
 
         <FieldLabel>Coaches Title</FieldLabel>
-        <input className="w-full rounded-xl bg-white/10 px-4 py-3 text-white" value={content.coaches_title} onChange={(e) => setContent({ ...content, coaches_title: e.target.value })} />
+        <input
+          className="w-full rounded-xl bg-white/10 px-4 py-3 text-white"
+          value={content.coaches_title}
+          onChange={(e) => setContent({ ...content, coaches_title: e.target.value })}
+        />
 
         <FieldLabel>Coaches Subtitle</FieldLabel>
-        <input className="w-full rounded-xl bg-white/10 px-4 py-3 text-white" value={content.coaches_subtitle} onChange={(e) => setContent({ ...content, coaches_subtitle: e.target.value })} />
+        <input
+          className="w-full rounded-xl bg-white/10 px-4 py-3 text-white"
+          value={content.coaches_subtitle}
+          onChange={(e) => setContent({ ...content, coaches_subtitle: e.target.value })}
+        />
 
         <div className="pt-1 text-sm font-bold text-white">Maximus Section</div>
         <FieldLabel>Maximus Badge</FieldLabel>
-        <input className="w-full rounded-xl bg-white/10 px-4 py-3 text-white" value={content.maximus_badge} onChange={(e) => setContent({ ...content, maximus_badge: e.target.value })} />
+        <input
+          className="w-full rounded-xl bg-white/10 px-4 py-3 text-white"
+          value={content.maximus_badge}
+          onChange={(e) => setContent({ ...content, maximus_badge: e.target.value })}
+        />
 
         <FieldLabel>Maximus Title</FieldLabel>
-        <input className="w-full rounded-xl bg-white/10 px-4 py-3 text-white" value={content.maximus_title} onChange={(e) => setContent({ ...content, maximus_title: e.target.value })} />
+        <input
+          className="w-full rounded-xl bg-white/10 px-4 py-3 text-white"
+          value={content.maximus_title}
+          onChange={(e) => setContent({ ...content, maximus_title: e.target.value })}
+        />
 
         <FieldLabel>Maximus Description</FieldLabel>
-        <textarea className="w-full rounded-xl bg-white/10 px-4 py-3 text-white" value={content.maximus_description} onChange={(e) => setContent({ ...content, maximus_description: e.target.value })} />
+        <textarea
+          className="w-full rounded-xl bg-white/10 px-4 py-3 text-white"
+          value={content.maximus_description}
+          onChange={(e) => setContent({ ...content, maximus_description: e.target.value })}
+        />
 
         <FieldLabel>Maximus Image URL</FieldLabel>
-        <input className="w-full rounded-xl bg-white/10 px-4 py-3 text-white" value={content.maximus_image} onChange={(e) => setContent({ ...content, maximus_image: e.target.value })} />
+        <input
+          className="w-full rounded-xl bg-white/10 px-4 py-3 text-white"
+          value={content.maximus_image}
+          onChange={(e) => setContent({ ...content, maximus_image: e.target.value })}
+        />
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
           <div className="space-y-1">
             <FieldLabel>Maximus Learn More Link</FieldLabel>
-            <input className="w-full rounded-xl bg-white/10 px-4 py-3 text-white" value={content.maximus_learn_more_link} onChange={(e) => setContent({ ...content, maximus_learn_more_link: e.target.value })} />
+            <input
+              className="w-full rounded-xl bg-white/10 px-4 py-3 text-white"
+              value={content.maximus_learn_more_link}
+              onChange={(e) =>
+                setContent({
+                  ...content,
+                  maximus_learn_more_link: e.target.value,
+                })
+              }
+            />
           </div>
           <div className="space-y-1">
             <FieldLabel>Maximus Instagram Link</FieldLabel>
-            <input className="w-full rounded-xl bg-white/10 px-4 py-3 text-white" value={content.maximus_instagram_link} onChange={(e) => setContent({ ...content, maximus_instagram_link: e.target.value })} />
+            <input
+              className="w-full rounded-xl bg-white/10 px-4 py-3 text-white"
+              value={content.maximus_instagram_link}
+              onChange={(e) =>
+                setContent({
+                  ...content,
+                  maximus_instagram_link: e.target.value,
+                })
+              }
+            />
           </div>
         </div>
 
         <div className="pt-1 text-sm font-bold text-white">Gallery Section</div>
         <FieldLabel>Gallery Title</FieldLabel>
-        <input className="w-full rounded-xl bg-white/10 px-4 py-3 text-white" value={content.gallery_title} onChange={(e) => setContent({ ...content, gallery_title: e.target.value })} />
+        <input
+          className="w-full rounded-xl bg-white/10 px-4 py-3 text-white"
+          value={content.gallery_title}
+          onChange={(e) => setContent({ ...content, gallery_title: e.target.value })}
+        />
 
         <div className="pt-2">
           <div className="flex items-center justify-between">
@@ -535,11 +594,19 @@ export default function AdminHome() {
               <div key={idx} className="rounded-xl bg-white/5 p-3 grid grid-cols-1 md:grid-cols-2 gap-3">
                 <div className="space-y-1">
                   <FieldLabel>Image URL</FieldLabel>
-                  <input className="w-full rounded-lg bg-white/10 px-3 py-2 text-white" value={g.url} onChange={(e) => updateGalleryImage(idx, "url", e.target.value)} />
+                  <input
+                    className="w-full rounded-lg bg-white/10 px-3 py-2 text-white"
+                    value={g.url}
+                    onChange={(e) => updateGalleryImage(idx, "url", e.target.value)}
+                  />
                 </div>
                 <div className="space-y-1">
                   <FieldLabel>Alt Text</FieldLabel>
-                  <input className="w-full rounded-lg bg-white/10 px-3 py-2 text-white" value={g.alt} onChange={(e) => updateGalleryImage(idx, "alt", e.target.value)} />
+                  <input
+                    className="w-full rounded-lg bg-white/10 px-3 py-2 text-white"
+                    value={g.alt}
+                    onChange={(e) => updateGalleryImage(idx, "alt", e.target.value)}
+                  />
                 </div>
                 <button type="button" onClick={() => removeGalleryImage(idx)} className="md:col-span-2 rounded-lg bg-red-500/20 px-3 py-2 text-red-300 text-xs">
                   Remove Image
@@ -551,42 +618,96 @@ export default function AdminHome() {
 
         <div className="pt-1 text-sm font-bold text-white">Testimonials Section</div>
         <FieldLabel>Testimonials Title</FieldLabel>
-        <input className="w-full rounded-xl bg-white/10 px-4 py-3 text-white" value={content.testimonials_title} onChange={(e) => setContent({ ...content, testimonials_title: e.target.value })} />
+        <input
+          className="w-full rounded-xl bg-white/10 px-4 py-3 text-white"
+          value={content.testimonials_title}
+          onChange={(e) => setContent({ ...content, testimonials_title: e.target.value })}
+        />
 
         <FieldLabel>Testimonials Subtitle</FieldLabel>
-        <input className="w-full rounded-xl bg-white/10 px-4 py-3 text-white" value={content.testimonials_subtitle} onChange={(e) => setContent({ ...content, testimonials_subtitle: e.target.value })} />
+        <input
+          className="w-full rounded-xl bg-white/10 px-4 py-3 text-white"
+          value={content.testimonials_subtitle}
+          onChange={(e) => setContent({ ...content, testimonials_subtitle: e.target.value })}
+        />
 
         <div className="pt-1 text-sm font-bold text-white">Final CTA Section</div>
         <FieldLabel>Final CTA Title</FieldLabel>
-        <input className="w-full rounded-xl bg-white/10 px-4 py-3 text-white" value={content.final_cta_title} onChange={(e) => setContent({ ...content, final_cta_title: e.target.value })} />
+        <input
+          className="w-full rounded-xl bg-white/10 px-4 py-3 text-white"
+          value={content.final_cta_title}
+          onChange={(e) => setContent({ ...content, final_cta_title: e.target.value })}
+        />
 
         <FieldLabel>Final CTA Description</FieldLabel>
-        <textarea className="w-full rounded-xl bg-white/10 px-4 py-3 text-white" value={content.final_cta_description} onChange={(e) => setContent({ ...content, final_cta_description: e.target.value })} />
+        <textarea
+          className="w-full rounded-xl bg-white/10 px-4 py-3 text-white"
+          value={content.final_cta_description}
+          onChange={(e) => setContent({ ...content, final_cta_description: e.target.value })}
+        />
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
           <div className="space-y-1">
             <FieldLabel>Final Primary CTA Text</FieldLabel>
-            <input className="w-full rounded-xl bg-white/10 px-4 py-3 text-white" value={content.final_primary_cta_text} onChange={(e) => setContent({ ...content, final_primary_cta_text: e.target.value })} />
+            <input
+              className="w-full rounded-xl bg-white/10 px-4 py-3 text-white"
+              value={content.final_primary_cta_text}
+              onChange={(e) =>
+                setContent({
+                  ...content,
+                  final_primary_cta_text: e.target.value,
+                })
+              }
+            />
           </div>
           <div className="space-y-1">
             <FieldLabel>Final Primary CTA Link</FieldLabel>
-            <input className="w-full rounded-xl bg-white/10 px-4 py-3 text-white" value={content.final_primary_cta_link} onChange={(e) => setContent({ ...content, final_primary_cta_link: e.target.value })} />
+            <input
+              className="w-full rounded-xl bg-white/10 px-4 py-3 text-white"
+              value={content.final_primary_cta_link}
+              onChange={(e) =>
+                setContent({
+                  ...content,
+                  final_primary_cta_link: e.target.value,
+                })
+              }
+            />
           </div>
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
           <div className="space-y-1">
             <FieldLabel>Final Secondary CTA Text</FieldLabel>
-            <input className="w-full rounded-xl bg-white/10 px-4 py-3 text-white" value={content.final_secondary_cta_text} onChange={(e) => setContent({ ...content, final_secondary_cta_text: e.target.value })} />
+            <input
+              className="w-full rounded-xl bg-white/10 px-4 py-3 text-white"
+              value={content.final_secondary_cta_text}
+              onChange={(e) =>
+                setContent({
+                  ...content,
+                  final_secondary_cta_text: e.target.value,
+                })
+              }
+            />
           </div>
           <div className="space-y-1">
             <FieldLabel>Final Secondary CTA Link</FieldLabel>
-            <input className="w-full rounded-xl bg-white/10 px-4 py-3 text-white" value={content.final_secondary_cta_link} onChange={(e) => setContent({ ...content, final_secondary_cta_link: e.target.value })} />
+            <input
+              className="w-full rounded-xl bg-white/10 px-4 py-3 text-white"
+              value={content.final_secondary_cta_link}
+              onChange={(e) =>
+                setContent({
+                  ...content,
+                  final_secondary_cta_link: e.target.value,
+                })
+              }
+            />
           </div>
         </div>
 
         {contentMsg && <p className="text-sm text-zinc-300">{contentMsg}</p>}
-        <button disabled={saving} className="rounded-xl bg-white px-5 py-3 font-black text-black">{saving ? "Saving…" : "Save Home Content"}</button>
+        <button disabled={saving} className="rounded-xl bg-white px-5 py-3 font-black text-black">
+          {saving ? "Saving…" : "Save Home Content"}
+        </button>
       </form>
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
@@ -594,13 +715,33 @@ export default function AdminHome() {
           <h2 className="text-xl font-black text-white">{statusEditingId ? "Edit" : "Add"} Today Status Card</h2>
 
           <FieldLabel>Label</FieldLabel>
-          <input className="w-full rounded-xl bg-white/10 px-4 py-3 text-white" value={statusForm.label} onChange={(e) => setStatusForm({ ...statusForm, label: e.target.value })} required />
+          <input
+            className="w-full rounded-xl bg-white/10 px-4 py-3 text-white"
+            value={statusForm.label}
+            onChange={(e) => setStatusForm({ ...statusForm, label: e.target.value })}
+            required
+          />
 
           <FieldLabel>Value</FieldLabel>
-          <input className="w-full rounded-xl bg-white/10 px-4 py-3 text-white" value={statusForm.value} onChange={(e) => setStatusForm({ ...statusForm, value: e.target.value })} required />
+          <input
+            className="w-full rounded-xl bg-white/10 px-4 py-3 text-white"
+            value={statusForm.value}
+            onChange={(e) => setStatusForm({ ...statusForm, value: e.target.value })}
+            required
+          />
 
           <FieldLabel>Sort Order</FieldLabel>
-          <input type="number" className="w-full rounded-xl bg-white/10 px-4 py-3 text-white" value={statusForm.sort_order} onChange={(e) => setStatusForm({ ...statusForm, sort_order: Number(e.target.value) })} />
+          <input
+            type="number"
+            className="w-full rounded-xl bg-white/10 px-4 py-3 text-white"
+            value={statusForm.sort_order}
+            onChange={(e) =>
+              setStatusForm({
+                ...statusForm,
+                sort_order: Number(e.target.value),
+              })
+            }
+          />
 
           <label className="flex items-center gap-2 text-zinc-200">
             <input type="checkbox" checked={statusForm.is_active} onChange={(e) => setStatusForm({ ...statusForm, is_active: e.target.checked })} />
@@ -629,8 +770,12 @@ export default function AdminHome() {
                 order: {row.sort_order} | {row.is_active ? "active" : "inactive"}
               </div>
               <div className="mt-3 flex gap-2">
-                <button type="button" onClick={() => onEditStatus(row)} className="rounded-lg bg-white/10 px-3 py-1 text-white">Edit</button>
-                <button type="button" onClick={() => onDeleteStatus(row.id)} className="rounded-lg bg-red-500/20 px-3 py-1 text-red-300">Delete</button>
+                <button type="button" onClick={() => onEditStatus(row)} className="rounded-lg bg-white/10 px-3 py-1 text-white">
+                  Edit
+                </button>
+                <button type="button" onClick={() => onDeleteStatus(row.id)} className="rounded-lg bg-red-500/20 px-3 py-1 text-red-300">
+                  Delete
+                </button>
               </div>
             </div>
           ))}
@@ -642,10 +787,20 @@ export default function AdminHome() {
           <h2 className="text-xl font-black text-white">{pointEditingId ? "Edit" : "Add"} Maximus Point</h2>
 
           <FieldLabel>Point</FieldLabel>
-          <input className="w-full rounded-xl bg-white/10 px-4 py-3 text-white" value={pointForm.point} onChange={(e) => setPointForm({ ...pointForm, point: e.target.value })} required />
+          <input
+            className="w-full rounded-xl bg-white/10 px-4 py-3 text-white"
+            value={pointForm.point}
+            onChange={(e) => setPointForm({ ...pointForm, point: e.target.value })}
+            required
+          />
 
           <FieldLabel>Sort Order</FieldLabel>
-          <input type="number" className="w-full rounded-xl bg-white/10 px-4 py-3 text-white" value={pointForm.sort_order} onChange={(e) => setPointForm({ ...pointForm, sort_order: Number(e.target.value) })} />
+          <input
+            type="number"
+            className="w-full rounded-xl bg-white/10 px-4 py-3 text-white"
+            value={pointForm.sort_order}
+            onChange={(e) => setPointForm({ ...pointForm, sort_order: Number(e.target.value) })}
+          />
 
           <label className="flex items-center gap-2 text-zinc-200">
             <input type="checkbox" checked={pointForm.is_active} onChange={(e) => setPointForm({ ...pointForm, is_active: e.target.checked })} />
@@ -673,8 +828,12 @@ export default function AdminHome() {
                 order: {row.sort_order} | {row.is_active ? "active" : "inactive"}
               </div>
               <div className="mt-3 flex gap-2">
-                <button type="button" onClick={() => onEditPoint(row)} className="rounded-lg bg-white/10 px-3 py-1 text-white">Edit</button>
-                <button type="button" onClick={() => onDeletePoint(row.id)} className="rounded-lg bg-red-500/20 px-3 py-1 text-red-300">Delete</button>
+                <button type="button" onClick={() => onEditPoint(row)} className="rounded-lg bg-white/10 px-3 py-1 text-white">
+                  Edit
+                </button>
+                <button type="button" onClick={() => onDeletePoint(row.id)} className="rounded-lg bg-red-500/20 px-3 py-1 text-red-300">
+                  Delete
+                </button>
               </div>
             </div>
           ))}

@@ -38,7 +38,7 @@ final class ProductBilling
             ($phone !== null && $phone !== '' && !ApiInput::phone($phone)) ||
             ($email !== null && $email !== '' && (!is_string($email) || strlen($email) > 254 || !filter_var($email, FILTER_VALIDATE_EMAIL))) ||
             ($notes !== null && (!is_string($notes) || strlen($notes) > 2000)) ||
-            !in_array($method, ['cash','card','bank_transfer','digital_wallet','other'], true) ||
+            !in_array($method, InvoiceNumbers::METHODS, true) ||
             ($due !== null && (!is_string($due) || !preg_match('/^([1-9][0-9]{3})-([0-9]{2})-([0-9]{2})$/D', $due, $parts) ||
                 !checkdate((int) $parts[2], (int) $parts[3], (int) $parts[1])))) {
             return [422, ['error' => 'Invalid invoice or idempotency key.']];
@@ -191,14 +191,15 @@ final class ProductBilling
             throw new DomainException('Payment exceeds the invoice total or a balance is missing its due date.');
         }
         $today = self::today();
-        $number = InvoiceNumbers::allocate($this->db, (int) $settings['invoice_start_number']);
+        $type = InvoiceNumbers::typeForMethod($method);
+        $number = InvoiceNumbers::allocate($this->db, $method, (int) $settings[InvoiceNumbers::settingsField($type)]);
         $paymentStatus = $payment === $total ? 'paid' : ($payment > 0 ? 'partially_paid' : 'unpaid');
         $this->db->prepare("INSERT INTO invoices (
-            invoice_number, member_ref, customer_name, customer_phone, customer_email, billing_date, due_date,
+            invoice_number, bill_number_type, member_ref, customer_name, customer_phone, customer_email, billing_date, due_date,
             invoice_status, payment_status, currency_code, subtotal_minor, discount_minor, tax_minor, total_minor,
             paid_minor, balance_minor, tax_enabled, tax_label, tax_rate_basis_points, inventory_applied_at, notes, created_by, updated_by
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, 'issued', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP(6), ?, ?, ?)")
-            ->execute([$number, $member, $customer['full_name'], $customer['phone'], $customer['email'], $today, $due,
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'issued', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP(6), ?, ?, ?)")
+            ->execute([$number, $type, $member, $customer['full_name'], $customer['phone'], $customer['email'], $today, $due,
                 $paymentStatus, $settings['currency_code'], $subtotal, $discountTotal, $tax, $total, $payment, $total - $payment,
                 $settings['tax_enabled'], $settings['tax_label'], $settings['tax_rate_basis_points'], $notes, $actor, $actor]);
         $invoice = (int) $this->db->lastInsertId();

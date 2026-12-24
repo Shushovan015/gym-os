@@ -5,19 +5,14 @@ import { afterEach, expect, it, vi } from "vitest";
 import { store } from "../redux/store";
 import AdminProShop from "../pages/admin/AdminProShop";
 import ProShop from "../pages/ProShop";
-
-vi.hoisted(() => vi.stubEnv("VITE_GYM_BACKEND", "php"));
-vi.mock("@src/Client/supabase", () => ({
-  supabase: new Proxy({}, { get: () => { throw new Error("Unexpected legacy shop access"); } }),
-}));
-
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
 });
-
 it("publishes a Studio product through PHP and displays public stock availability", async () => {
-  const items: Array<{ is_active: boolean }> = [];
+  const items: Array<{
+    is_active: boolean;
+  }> = [];
   const request = vi.fn(async (path: string, options?: RequestInit) => {
     if (path === "/api/auth/session") return Response.json({ csrfToken: "fixture-token" });
     if (path === "/api/studio/proshop/save") {
@@ -29,23 +24,36 @@ it("publishes a Studio product through PHP and displays public stock availabilit
     }
     if (path === "/api/studio/proshop") return Response.json({ content: null, items });
     if (path === "/api/public/shop") {
-      return Response.json({ content: null, items: items.filter((item) => item.is_active).map((item) => ({ ...item, availability: "available" })) });
+      return Response.json({
+        content: null,
+        items: items.filter((item) => item.is_active).map((item) => ({ ...item, availability: "available" })),
+      });
     }
     throw new Error(`Unexpected request: ${path}`);
   });
   vi.stubGlobal("fetch", request);
-  vi.stubGlobal("IntersectionObserver", class {
-    observe() {}
-    unobserve() {}
-    disconnect() {}
-  });
+  vi.stubGlobal(
+    "IntersectionObserver",
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  );
   const editor = render(<AdminProShop />);
-  fireEvent.change(screen.getByLabelText("Product Title"), { target: { value: "Fixture shaker" } });
+  fireEvent.change(screen.getByLabelText("Product Title"), {
+    target: { value: "Fixture shaker" },
+  });
   fireEvent.click(screen.getByRole("button", { name: "Create" }));
   expect(await screen.findByText("Product created.")).toBeInTheDocument();
   editor.unmount();
-
-  render(<MemoryRouter><Provider store={store}><ProShop /></Provider></MemoryRouter>);
+  render(
+    <MemoryRouter>
+      <Provider store={store}>
+        <ProShop />
+      </Provider>
+    </MemoryRouter>,
+  );
   expect(await screen.findByRole("heading", { name: "Fixture shaker" })).toBeInTheDocument();
   expect(screen.getByText("Available")).toBeInTheDocument();
 });

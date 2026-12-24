@@ -1,12 +1,7 @@
-import { supabase } from "@src/Client/supabase";
-
+import { phpGet } from "@src/Client/phpApi";
 export const fetchTestimonials = async () => {
-  const { data, error } = await supabase
-    .from("testimonials")
-    .select("*")
-    .eq("is_active", true)
-    .order("sort_order", { ascending: true });
-
-  if (error) throw new Error(error.message);
-  return data ?? [];
+  const home = await phpGet<{
+    testimonials?: unknown[];
+  }>("/public/home");
+  return home.testimonials ?? [];
 };

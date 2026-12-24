@@ -9,6 +9,7 @@ require __DIR__ . '/../src/MemberPhotos.php';
 require __DIR__ . '/../src/HistoricalDocuments.php';
 require __DIR__ . '/../src/MembershipFees.php';
 require __DIR__ . '/../src/MembershipFeeSchedule.php';
+require __DIR__ . '/../src/InvoiceNumbers.php';
 require __DIR__ . '/../src/MembershipBilling.php';
 require __DIR__ . '/../src/Stock.php';
 require __DIR__ . '/../src/Catalog.php';
@@ -66,6 +67,14 @@ $routes = [
     '/api/auth/session' => 'GET',
     '/api/auth/login' => 'POST',
     '/api/auth/logout' => 'POST',
+    '/api/auth/mfa' => 'POST',
+    '/api/auth/mfa/status' => 'GET',
+    '/api/auth/mfa/enrol' => 'POST',
+    '/api/auth/mfa/confirm' => 'POST',
+    '/api/auth/mfa/disable' => 'POST',
+    '/api/auth/mfa/trusted-devices' => 'GET',
+    '/api/auth/mfa/trusted-devices/revoke' => 'POST',
+    '/api/auth/mfa/trusted-devices/revoke-all' => 'POST',
     '/api/auth/admin' => 'GET',
     '/api/attendance/history' => 'GET',
     '/api/attendance/grid' => 'GET',
@@ -116,6 +125,7 @@ $routes = [
     '/api/studio/proshop/save' => 'POST',
     '/api/studio/footer/save' => 'POST',
     '/api/billing/attempt' => 'GET',
+    '/api/billing/next-number' => 'GET',
     '/api/billing/attempt/change' => 'POST',
     '/api/invoices/email' => 'GET',
     '/api/invoices/email/send' => 'POST',
@@ -208,9 +218,10 @@ try {
         respond(403, ['error' => 'Invalid CSRF token.']);
     }
     if ($path === '/api/auth/session' && !isset($_SESSION['account'])) {
-        respond(200, ['user' => null, 'csrfToken' => Auth::csrf()]);
+        $mfaPending = isset($_SESSION['mfa_account']) && time() < (int) ($_SESSION['mfa_expires'] ?? 0);
+        respond(200, ['user' => null, 'mfaRequired' => $mfaPending, 'csrfToken' => Auth::csrf()]);
     }
-    if (!isset($_SESSION['account']) && $path !== '/api/auth/login') {
+    if (!isset($_SESSION['account']) && !in_array($path, ['/api/auth/login', '/api/auth/mfa'], true)) {
         if ($path === '/api/auth/logout') {
             respond(200, ['user' => null, 'csrfToken' => Auth::csrf()]);
         }
@@ -218,13 +229,13 @@ try {
     }
     $db = database();
     $auth = new Auth($db);
-    if (!in_array($path, ['/api/auth/session', '/api/auth/login', '/api/auth/logout'], true)) {
+    if (!in_array($path, ['/api/auth/session', '/api/auth/login', '/api/auth/logout', '/api/auth/mfa'], true)) {
         $user = $auth->user();
         if (($user['role'] ?? null) !== 'admin') {
             respond($user === null ? 401 : 403, ['error' => 'Administrator access is required.']);
         }
     }
-    if (isset($user) && $path !== '/api/auth/admin') {
+    if (isset($user) && !in_array($path, ['/api/auth/admin', '/api/auth/mfa/enrol', '/api/auth/mfa/confirm', '/api/auth/mfa/disable'], true)) {
         session_write_close();
     }
     $type = strtolower(trim(explode(';', $_SERVER['CONTENT_TYPE'] ?? '')[0]));
@@ -258,6 +269,12 @@ try {
     }
     if ($path === '/api/admin/settings') {
         respond(200, (new AdminSettings($db))->read());
+    }
+    if ($path === '/api/auth/mfa/status') {
+        respond(200, $auth->mfaStatus($user['id']));
+    }
+    if ($path === '/api/auth/mfa/trusted-devices') {
+        respond(200, $auth->trustedDevices($user['id']));
     }
     if ($path === '/api/admin/holidays') {
         [$status, $result] = (new HolidayManager($db))->month($_GET);
@@ -360,6 +377,14 @@ try {
         [$status, $result] = (new ProductMedia($db))->upload($_FILES['photo'] ?? null, $user['id'], 'studio.image.upload');
         respond($status, $result);
     }
+    if ($path === '/api/billing/next-number') {
+        $method = $_GET['paymentMethod'] ?? null;
+        if (!is_string($method) || !in_array($method, InvoiceNumbers::METHODS, true)) {
+            respond(422, ['error' => 'Select a valid payment method.']);
+        }
+        respond(200, ['billNumber' => InvoiceNumbers::preview($db, $method),
+            'billNumberType' => InvoiceNumbers::typeForMethod($method)]);
+    }
     if ($path === '/api/billing/attempt') {
         [$status, $result] = (new BillingAttempts($db))->retrieve($user['id']);
         respond($status, $result);
@@ -390,6 +415,11 @@ try {
         }
         $fields = match ($path) {
             '/api/auth/login' => ['email', 'password'],
+            '/api/auth/mfa' => ['code', 'trustDevice'],
+            '/api/auth/mfa/confirm' => ['code', 'password'],
+            '/api/auth/mfa/trusted-devices/revoke' => ['id'],
+            '/api/auth/mfa/enrol', '/api/auth/mfa/trusted-devices/revoke-all' => [],
+            '/api/auth/mfa/disable' => ['password', 'code'],
             '/api/members/import-csv' => ['rows'],
             '/api/members/change' => ['action', 'ids', 'notes', 'all'],
             '/api/members/fee-schedule' => ['memberId', 'mode', 'token'],
@@ -534,13 +564,44 @@ try {
             }
             respond($status, $result);
         }
-        if ($path !== '/api/auth/login') {
-            respond(404, ['error' => 'Route not found.']);
+        if ($path === '/api/auth/mfa/enrol') {
+            [$status, $result] = $auth->startMfaEnrolment($user['id']);
+            respond($status, $result);
         }
-        $status = $auth->login($input, $_SERVER['REMOTE_ADDR'] ?? '');
-        if ($status !== 200) {
+        if ($path === '/api/auth/mfa/confirm') {
+            [$status, $result] = $auth->confirmMfaEnrolment($user['id'], $input);
+            respond($status, $result);
+        }
+        if ($path === '/api/auth/mfa/disable') {
+            [$status, $result] = $auth->disableMfa($user['id'], $input);
             if ($status === 429) header('Retry-After: 900');
-            respond($status, ['error' => $status === 429 ? 'Try again later.' : 'Invalid credentials.']);
+            respond($status, $result);
+        }
+        if ($path === '/api/auth/mfa/trusted-devices/revoke') {
+            [$status, $result] = $auth->revokeTrustedDevice($user['id'], $input);
+            respond($status, $result);
+        }
+        if ($path === '/api/auth/mfa/trusted-devices/revoke-all') {
+            [$status, $result] = $auth->revokeAllTrustedDevices($user['id']);
+            respond($status, $result);
+        }
+        if ($path === '/api/auth/mfa') {
+            $status = $auth->verifyMfa($input, $_SERVER['HTTP_USER_AGENT'] ?? '');
+            if ($status !== 200) {
+                if ($status === 429) header('Retry-After: 900');
+                respond($status, ['error' => $status === 429 ? 'Try again later.' : 'That code did not match. Try the next code or a recovery code.']);
+            }
+        } elseif ($path === '/api/auth/login') {
+            $status = $auth->login($input, $_SERVER['REMOTE_ADDR'] ?? '');
+            if ($status === 202) {
+                respond(200, ['user' => null, 'mfaRequired' => true, 'csrfToken' => Auth::csrf()]);
+            }
+            if ($status !== 200) {
+                if ($status === 429) header('Retry-After: 900');
+                respond($status, ['error' => $status === 429 ? 'Try again later.' : 'Invalid credentials.']);
+            }
+        } else {
+            respond(404, ['error' => 'Route not found.']);
         }
     }
     if ($path === '/api/auth/logout') {
@@ -549,7 +610,7 @@ try {
     if ($path === '/api/auth/admin') {
         respond(200, ['user' => $user, 'csrfToken' => Auth::csrf()]);
     }
-    respond(200, ['user' => $auth->user(), 'csrfToken' => Auth::csrf()]);
+    respond(200, ['user' => $auth->user(), 'mfaRequired' => false, 'csrfToken' => Auth::csrf()]);
 } catch (Throwable $error) {
     error_log('Gym API request failed: ' . $error::class . ' (' . $error->getCode() . ')');
     respond(500, ['error' => 'The request could not be completed.']);
