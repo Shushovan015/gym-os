@@ -98,7 +98,7 @@ jobs:
     runs-on: ubuntu-24.04
     services:
       mariadb:
-        image: mariadb:10.11
+        image: public.ecr.aws/docker/library/mariadb:10.11
         env:
           MARIADB_ROOT_PASSWORD: ci_root_pw
           MARIADB_DATABASE: gym_migration_test
