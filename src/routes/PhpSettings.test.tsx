@@ -43,7 +43,7 @@ it("loads and saves operational settings through PHP and displays SMTP readiness
   fireEvent.change(await screen.findByDisplayValue("Original gym"), {
     target: { value: "Updated gym name" },
   });
-  fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+  fireEvent.click(screen.getAllByRole("button", { name: "Save changes" })[0]);
   expect(await screen.findByText("Settings saved.")).toBeInTheDocument();
   // Exact payload contract with AdminSettings::validated(): no `id` or other
   // unknown keys, integer fields as numbers, flags as booleans.
@@ -77,6 +77,7 @@ it("loads and saves operational settings through PHP and displays SMTP readiness
     expect(Number.isInteger(savedPayload?.[field])).toBe(true);
   for (const field of ["attendance_holiday_lock", "tax_enabled", "allow_negative_stock"])
     expect(typeof savedPayload?.[field]).toBe("boolean");
+  fireEvent.click(screen.getByRole("tab", { name: /Backup & data/ }));
   expect(screen.getByText("Invoice email (SMTP)")).toBeInTheDocument();
   expect(screen.getByText("Configured")).toBeInTheDocument();
   expect(await screen.findByRole("link", { name: "Download archive" })).toHaveAttribute(
@@ -90,4 +91,63 @@ it("loads and saves operational settings through PHP and displays SMTP readiness
     </MemoryRouter>,
   );
   expect(await screen.findByDisplayValue("Updated gym name")).toBeInTheDocument();
+});
+
+it("tabs preserve edits across sections and billing fields save", async () => {
+  let settings = { ...defaultAdminSettings, gym_name: "Original gym", email: "gym@example.test" };
+  let savedPayload: Record<string, unknown> | null = null;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (path: string, options?: RequestInit) => {
+      if (path === "/api/auth/session") return Response.json({ csrfToken: "fixture-token" });
+      if (path === "/api/admin/backups") return Response.json({ configured: false, archives: [] });
+      if (path === "/api/admin/settings/save") {
+        savedPayload = JSON.parse(String(options?.body));
+        settings = { ...settings, ...savedPayload };
+      } else if (path !== "/api/admin/settings") throw new Error(`Unexpected request: ${path}`);
+      return Response.json({ settings, smtpConfigured: false, memberWebhookConfigured: false });
+    }),
+  );
+  render(
+    <MemoryRouter>
+      <AdminSettings />
+    </MemoryRouter>,
+  );
+  // Profile tab is first; billing fields are not shown yet.
+  fireEvent.change(await screen.findByDisplayValue("Original gym"), { target: { value: "Edited gym" } });
+  expect(screen.queryByLabelText(/Cash Bill Number/)).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("tab", { name: /Billing/ }));
+  fireEvent.change(screen.getByLabelText(/Cash Bill Number/), { target: { value: "1500" } });
+  fireEvent.change(screen.getByLabelText(/Mobile Banking Bill Number/), { target: { value: "5" } });
+  // Edit in profile survived the tab switch.
+  fireEvent.click(screen.getByRole("tab", { name: /Gym profile/ }));
+  expect(screen.getByDisplayValue("Edited gym")).toBeInTheDocument();
+  fireEvent.click(screen.getAllByRole("button", { name: "Save changes" })[0]);
+  expect(await screen.findByText("Settings saved.")).toBeInTheDocument();
+  expect(savedPayload?.gym_name).toBe("Edited gym");
+  expect(savedPayload?.cash_bill_number).toBe(1500);
+  expect(savedPayload?.mobile_banking_bill_number).toBe(5);
+});
+
+it("validation error jumps to the tab containing the error", async () => {
+  const settings = { ...defaultAdminSettings, gym_name: "Original gym", email: "gym@example.test" };
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (path: string) => {
+      if (path === "/api/auth/session") return Response.json({ csrfToken: "fixture-token" });
+      if (path === "/api/admin/backups") return Response.json({ configured: false, archives: [] });
+      if (path !== "/api/admin/settings") throw new Error(`Unexpected request: ${path}`);
+      return Response.json({ settings, smtpConfigured: false, memberWebhookConfigured: false });
+    }),
+  );
+  render(
+    <MemoryRouter>
+      <AdminSettings />
+    </MemoryRouter>,
+  );
+  fireEvent.change(await screen.findByDisplayValue("Original gym"), { target: { value: "" } });
+  fireEvent.click(screen.getByRole("tab", { name: /Billing/ }));
+  fireEvent.click(screen.getAllByRole("button", { name: "Save changes" })[0]);
+  expect(await screen.findByText("Gym name is required.")).toBeInTheDocument();
+  expect(screen.getByRole("tab", { name: /Gym profile/ })).toHaveAttribute("aria-selected", "true");
 });
