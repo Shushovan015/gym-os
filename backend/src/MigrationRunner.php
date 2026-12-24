@@ -4,6 +4,8 @@ declare(strict_types=1);
 final class MigrationRunner
 {
     private const FOREIGN_KEYS = [
+        'admin_recovery_codes.account_id' => 'admin_accounts.id',
+        'admin_trusted_devices.account_id' => 'admin_accounts.id',
         'attendance_records.member_ref' => 'members.id',
         'member_status_history.member_id' => 'members.id',
         'invoices.member_ref' => 'members.id',

@@ -18,6 +18,7 @@ import type { AdminSettings as AdminSettingsType, MembershipType } from "./admin
 import { defaultAdminSettings, WEEKDAYS } from "./adminUtils";
 import { membershipTypes } from "./adminTypes";
 import PhpBackupPanel from "./PhpBackupPanel";
+import PhpMfaPanel from "./PhpMfaPanel";
 type SettingsErrors = Partial<Record<keyof AdminSettingsType, string>>;
 type PhpSettings = {
   settings: AdminSettingsType;
@@ -34,7 +35,7 @@ const warningOptions = [
   { value: 30, label: "30 days" },
 ];
 const dayOptions = WEEKDAYS.map((label, value) => ({ value, label }));
-type SettingsTab = "profile" | "billing" | "membership" | "attendance" | "backup";
+type SettingsTab = "profile" | "billing" | "membership" | "attendance" | "security" | "backup";
 const TABS: { id: SettingsTab; label: string; fields: (keyof AdminSettingsType)[] }[] = [
   { id: "profile", label: "Gym profile", fields: ["gym_name", "logo_url", "phone", "email", "address", "operating_hours"] },
   {
@@ -56,6 +57,7 @@ const TABS: { id: SettingsTab; label: string; fields: (keyof AdminSettingsType)[
   },
   { id: "membership", label: "Membership", fields: ["default_membership_type", "expiry_warning_days", "date_display_preference"] },
   { id: "attendance", label: "Attendance", fields: ["weekly_closing_day", "absent_after_days", "attendance_holiday_lock"] },
+  { id: "security", label: "Security", fields: [] },
   { id: "backup", label: "Backup & data", fields: [] },
 ];
 function tabForField(field: keyof AdminSettingsType): SettingsTab {
@@ -445,6 +447,20 @@ export default function AdminSettings() {
             {saving ? "Saving..." : "Save changes"}
           </AdminButton>
         </div>
+        </div>
+      ) : null}
+
+      {activeTab === "security" ? (
+        <div role="tabpanel" id="settings-panel-security" aria-labelledby="settings-tab-security" className="space-y-6">
+          <PhpMfaPanel />
+          <AdminCard>
+            <AdminSectionTitle title="Admin account" />
+            <div className="mt-5 rounded-lg border border-slate-800 bg-slate-900/60 p-3 text-sm text-slate-400">
+              Access uses PHP sessions and MariaDB staff roles. Manage accounts and passwords with the server-side account command. If you
+              lose your authenticator and recovery codes, an operator can run the account command with mfa-reset to turn two-factor
+              authentication off.
+            </div>
+          </AdminCard>
         </div>
       ) : null}
 

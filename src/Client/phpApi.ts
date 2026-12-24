@@ -4,6 +4,7 @@ type Session = {
     email: string;
     role: "admin" | "viewer";
   } | null;
+  mfaRequired?: boolean;
   csrfToken: string;
 };
 export class PhpApiError extends Error {
@@ -38,8 +39,17 @@ export async function phpPost<T>(path: string, body?: object, idempotencyKey?: s
     body: body instanceof FormData ? body : body === undefined ? undefined : JSON.stringify(body),
   });
 }
-export async function phpSignIn(email: string, password: string) {
+export async function phpSignIn(email: string, password: string): Promise<{ mfaRequired: boolean }> {
   const session = await phpPost<Session>("/auth/login", { email, password });
+  if (session.mfaRequired) return { mfaRequired: true };
+  if (session.user?.role !== "admin") {
+    await phpSignOut();
+    throw new PhpApiError("Administrator access is required.", 403);
+  }
+  return { mfaRequired: false };
+}
+export async function phpVerifyMfa(code: string, trustDevice = false) {
+  const session = await phpPost<Session>("/auth/mfa", { code, trustDevice });
   if (session.user?.role !== "admin") {
     await phpSignOut();
     throw new PhpApiError("Administrator access is required.", 403);

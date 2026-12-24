@@ -2,7 +2,7 @@ import { useCallback, useState } from "react";
 import type { FormEvent } from "react";
 import { useNavigate } from "react-router-dom";
 import { Eye, EyeOff, LockKeyhole, ShieldCheck } from "lucide-react";
-import { PhpApiError, phpSignIn } from "@src/Client/phpApi";
+import { PhpApiError, phpSignIn, phpVerifyMfa } from "@src/Client/phpApi";
 import { AdminButton, AdminCard, AdminField, AdminInput, AdminNotice } from "@src/components/admin/AdminUI";
 import LoginIntro from "@src/components/branding/LoginIntro";
 import gymLogo from "@src/assets/logo.jpg";
@@ -14,6 +14,9 @@ export default function AdminLogin() {
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [loginSucceeded, setLoginSucceeded] = useState(false);
+  const [mfaRequired, setMfaRequired] = useState(false);
+  const [mfaCode, setMfaCode] = useState("");
+  const [trustDevice, setTrustDevice] = useState(false);
   const finishLogin = useCallback(() => navigate("/admin/members", { replace: true }), [navigate]);
   const onSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -21,7 +24,16 @@ export default function AdminLogin() {
     setError("");
     setSubmitting(true);
     try {
-      await phpSignIn(email.trim(), password);
+      if (mfaRequired) {
+        await phpVerifyMfa(mfaCode.trim(), trustDevice);
+      } else {
+        const result = await phpSignIn(email.trim(), password);
+        if (result.mfaRequired) {
+          setPassword("");
+          setMfaRequired(true);
+          return;
+        }
+      }
       setLoginSucceeded(true);
     } catch (failure) {
       setError(failure instanceof PhpApiError ? failure.message : "Could not reach the gym API. Please try again.");
@@ -61,6 +73,7 @@ export default function AdminLogin() {
 
             {error ? <AdminNotice tone="danger">{error}</AdminNotice> : null}
 
+            {!mfaRequired ? (
             <form onSubmit={onSubmit} className="mt-5 space-y-4">
               <AdminField label="Email">
                 <AdminInput type="email" value={email} onChange={(event) => setEmail(event.target.value)} autoComplete="email" required />
@@ -90,6 +103,43 @@ export default function AdminLogin() {
                 {submitting ? "Signing in..." : "Sign in"}
               </AdminButton>
             </form>
+            ) : null}
+            {mfaRequired ? (
+              <form onSubmit={onSubmit} className="mt-5 space-y-4">
+                <AdminNotice tone="warning">
+                  Two-factor authentication is on for this account. Enter the 6-digit code from your authenticator app, or a recovery code.
+                </AdminNotice>
+                <AdminField label="Authentication code">
+                  <AdminInput
+                    value={mfaCode}
+                    onChange={(event) => setMfaCode(event.target.value)}
+                    autoComplete="one-time-code"
+                    inputMode="numeric"
+                    placeholder="123456"
+                    autoFocus
+                    required
+                  />
+                </AdminField>
+                <label className="flex cursor-pointer items-start gap-3 rounded-lg border border-slate-800 bg-slate-900/60 p-3">
+                  <input
+                    type="checkbox"
+                    checked={trustDevice}
+                    onChange={(event) => setTrustDevice(event.target.checked)}
+                    className="mt-0.5 h-4 w-4 shrink-0 accent-amber-400"
+                  />
+                  <span className="text-sm text-slate-300">
+                    Trust this browser for 30 days
+                    <span className="mt-0.5 block text-xs leading-5 text-slate-500">
+                      Skip the code on this browser; your password is still required every time. Only tick this on your
+                      own computer or phone, not a shared one.
+                    </span>
+                  </span>
+                </label>
+                <AdminButton type="submit" variant="primary" className="w-full" disabled={submitting}>
+                  {submitting ? "Verifying..." : "Verify code"}
+                </AdminButton>
+              </form>
+            ) : null}
           </AdminCard>
         </div>
       </div>
