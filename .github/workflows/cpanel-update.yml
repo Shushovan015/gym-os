@@ -146,6 +146,11 @@ jobs:
       - name: Billing integration tests
         run: node --test backend/tests/billing.integration.mjs
 
+  # STAGING_DEPLOY_ENABLED must be a repository variable (Settings > Secrets
+  # and variables > Actions > Variables), not only an environment variable:
+  # GitHub evaluates this job-level if before entering the cpanel-staging
+  # environment, so environment-scoped variables read as empty here and
+  # push-triggered deployment would be skipped.
   staging-inbox:
     if: github.ref == 'refs/heads/migration/php-mariadb' && ((github.event_name == 'push' && vars.STAGING_DEPLOY_ENABLED == 'true') || (github.event_name == 'workflow_dispatch' && (inputs.upload_staging || inputs.activate_staging || inputs.resume_from != 'full')))
     needs: [build, integration]
