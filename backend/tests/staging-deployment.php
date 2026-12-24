@@ -67,6 +67,18 @@ function callPrivate(object $target, string $method, array $arguments): mixed
 }
 
 try {
+    // Regression: web request path must not pass path overrides to StagingDeployment
+    // (constructor rejects overrides outside CLI test fixture, causing HTTP 503).
+    $routerSource = (string) file_get_contents(__DIR__ . '/../deploy/shared-hosting/infrastructure/DeploymentRequestRouter.php');
+    check(!str_contains($routerSource, 'new StagingDeployment($private'), 'router passes path overrides (web 503 regression)');
+    check(str_contains($routerSource, 'new StagingDeployment()'), 'router must construct deployment with fixed staging paths');
+    check(str_contains($routerSource, 'StagingDeployment::PRIVATE_PATH'), 'router must assert fixed private path');
+    // CLI safeguard preserved: overrides without test flag are rejected.
+    putenv('GYM_DEPLOYMENT_TEST');
+    $rejected = false;
+    try { new StagingDeployment($private, $web); } catch (RuntimeException) { $rejected = true; }
+    check($rejected, 'path overrides accepted without CLI test flag');
+    putenv('GYM_DEPLOYMENT_TEST=1');
     $nonceDir = $root . '/nonces';
     $timestamp = (string) time();
     $requestId = bin2hex(random_bytes(16));
