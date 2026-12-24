@@ -22,7 +22,10 @@ final class DeploymentRequestRouter
             $body = file_get_contents('php://input', false, null, 0, 8193);
             if (!is_string($body) || strlen($body) > 8192) self::respond(413, ['error' => 'Request is too large.']);
             try {
-                $deployment = new StagingDeployment($private, $web);
+                if ($private !== StagingDeployment::PRIVATE_PATH || $web !== StagingDeployment::DOCROOT_PATH) {
+                    throw new RuntimeException('Deployment target is not the fixed staging site.');
+                }
+                $deployment = new StagingDeployment();
                 [$status, $result] = $deployment->handle($body, [
                     'timestamp' => $_SERVER['HTTP_X_GYM_DEPLOY_TIMESTAMP'] ?? '',
                     'request-id' => $_SERVER['HTTP_X_GYM_DEPLOY_REQUEST_ID'] ?? '',
